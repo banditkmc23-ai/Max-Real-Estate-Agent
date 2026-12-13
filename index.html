@@ -525,7 +525,7 @@
       <button onclick="openSheet('add')" class="w-full bg-brick-500 hover:bg-brick-400 active:scale-95 text-white font-semibold text-sm py-3 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg shadow-brick-500/30">
         <i data-lucide="plus" class="w-4 h-4"></i>เพิ่มห้องใหม่
       </button>
-      <p class="text-[10px] text-slate-500 text-center mt-2"><span id="appVerLabel">v9.56</span> · <span id="totalUnitBadge">0</span> ห้อง · <span id="totalCustBadge">0</span> ลูกค้า</p>
+      <p class="text-[10px] text-slate-500 text-center mt-2"><span id="appVerLabel">v9.57</span> · <span id="totalUnitBadge">0</span> ห้อง · <span id="totalCustBadge">0</span> ลูกค้า</p>
     </div>
   </aside>
 
@@ -1264,7 +1264,7 @@
     <button onclick="saveSettings()" class="flex-1 bg-brick-500 text-white py-2.5 rounded-full text-sm font-semibold shadow-md shadow-brick-500/25">บันทึก</button>
   </div>
 
-  <p class="text-[10px] text-slate-400 text-center mt-3">Staylow <span data-app-version>v9.56</span></p>
+  <p class="text-[10px] text-slate-400 text-center mt-3">Staylow <span data-app-version>v9.57</span></p>
 </div>
 
 <div id="galOverlay" class="fixed inset-0 bg-black/30 z-[54] hidden" onclick="closeGallery()" ontouchstart="event.preventDefault(); closeGallery();" style="touch-action: manipulation;"></div>
@@ -2857,6 +2857,26 @@ function preparedShareFiles(id) {
   const hit = roomShareReady.get(id);
   return hit && hit.files && hit.files.length ? hit.files : null;
 }
+/* v9.57: redraw a large photo as a smaller JPEG before sharing. Runs during the
+   prepare step on room open, never inside the tap, so navigator.share stays synchronous. */
+async function shrinkShareBlob(blob) {
+  const PC = window.MAX_PHOTO_COPY;
+  if (!blob || !PC || !PC.needsShareShrink || typeof createImageBitmap !== 'function') return blob;
+  let bmp = null;
+  try {
+    bmp = await createImageBitmap(blob);
+    if (!PC.needsShareShrink(bmp.width, bmp.height, blob.size)) return blob;
+    const size = PC.shareShrinkSize(bmp.width, bmp.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = size.width; canvas.height = size.height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size.width, size.height);
+    ctx.drawImage(bmp, 0, 0, size.width, size.height);
+    const out = await new Promise(res => canvas.toBlob(res, 'image/jpeg', PC.SHARE_JPEG_QUALITY));
+    return out && out.size ? out : blob;
+  } catch (e) { return blob; }
+  finally { try { bmp && bmp.close && bmp.close(); } catch (e) {} }
+}
 async function filesForPhotos(photos, u) {
   const PC = window.MAX_PHOTO_COPY;
   const allLocal = photos.length && photos.every(p => p && p.full && p.full.size);
@@ -2865,8 +2885,10 @@ async function filesForPhotos(photos, u) {
   for (let i = 0; i < photos.length; i++) {
     const blob = blobs[i];
     if (!blob || !blob.size) continue;
-    const name = PC ? PC.photoFileName(u && u.project, u && u.room, i) : ('photo_' + (i + 1) + '.jpg');
-    files.push(new File([blob], name, { type: 'image/jpeg' }));
+    const out = await shrinkShareBlob(blob);
+    const type = PC ? PC.shareFileType(out.type) : 'image/jpeg';
+    const name = PC ? PC.photoFileName(u && u.project, u && u.room, i, type) : ('photo_' + (i + 1) + '.jpg');
+    files.push(new File([out], name, { type: type }));
   }
   return files;
 }
@@ -2925,18 +2947,19 @@ function sharePreparedNow(files) {
   const PC = window.MAX_PHOTO_COPY;
   let canShareFiles = false;
   try { canShareFiles = !!(navigator.canShare && navigator.canShare({ files: files })); } catch (e) { canShareFiles = false; }
-  const plan = PC ? PC.selectPhotoCopy({ count: files.length, canShareFiles: canShareFiles, sharePhase: 'untried' }) : { action: canShareFiles ? 'share' : 'download', toast: 'ดาวน์โหลดรูปแล้ว ถ้า Chrome ถาม ให้อนุญาตดาวน์โหลดหลายไฟล์' };
-  if (plan.action === 'download') {
-    downloadAllPhotos(files);
-    toast(plan.toast);
+  const plan = PC ? PC.selectPhotoCopy({ count: files.length, canShareFiles: canShareFiles, sharePhase: 'untried' }) : { action: canShareFiles ? 'share' : 'unsupported', toast: 'เครื่องนี้แชร์รูปไม่ได้' };
+  if (plan.action === 'unsupported') {
+    toast(plan.toast || 'เครื่องนี้แชร์รูปไม่ได้');
     return;
   }
   if (plan.action !== 'share') return;
+  const startedAt = Date.now();
   navigator.share({ files: files }).then(function () { toast('แชร์รูปแล้ว'); }, function (e) {
-    const phase = e && e.name === 'AbortError' ? 'abort' : 'not-allowed';
+    const phase = PC ? PC.classifyShareError(e && e.name, Date.now() - startedAt) : (e && e.name === 'AbortError' ? 'abort' : 'not-allowed');
+    window.__lastShareError = { name: e && e.name, message: e && e.message, phase: phase, ms: Date.now() - startedAt, files: files.length };
     const next = PC ? PC.selectPhotoCopy({ count: files.length, canShareFiles: true, sharePhase: phase }) : { action: 'retry', toast: 'กดคัดลอกรูปภาพอีกครั้ง' };
-    if (next.action === 'download') return;
-    toast(next.toast || 'กดคัดลอกรูปภาพอีกครั้ง');
+    if (next.action === 'none') return;
+    toast(next.toast || 'แชร์รูปไม่สำเร็จ ลองกดอีกครั้ง');
   });
 }
 function copyAndSharePhotos(unitId) {
@@ -4584,7 +4607,7 @@ checkBackupReminder();
   document.addEventListener('touchend', end, { capture: true }); document.addEventListener('touchcancel', end, { capture: true });
 })();
 
-const APP_VERSION = '9.56';
+const APP_VERSION = '9.57';
 document.querySelectorAll('#appVerLabel,[data-app-version]').forEach(el => { el.textContent = el.id === 'appVerLabel' || el.hasAttribute('data-app-version') ? 'v' + APP_VERSION : el.textContent; });
 async function checkUpdate() {
   try { const r = await fetch(location.pathname + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; const m = (await r.text()).match(/const APP_VERSION = '([^']+)'/); if (m && m[1] !== APP_VERSION) { const el = document.getElementById('newVer'); if (el) el.textContent = 'v' + m[1]; const ub = document.getElementById('updateBar'); if (ub) ub.classList.remove('hidden'); } } catch (e) {}
@@ -4683,7 +4706,7 @@ function sfPreview() {
 })();
 </script>
 <script src="catalog-covers.js?v=1"></script>
-<script src="photo-copy.js?v=6"></script>
+<script src="photo-copy.js?v=7"></script>
 <script src="photo-safety.js?v=50"></script>
 <script src="tiktok-link.js?v=1"></script>
 <script src="movecondo-link.js?v=54"></script>
