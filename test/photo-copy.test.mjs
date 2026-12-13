@@ -51,8 +51,10 @@ test('a failed or missing share downloads every file, and cancel does not', () =
   assert.match(missing.toast, /ดาวน์โหลดรูปแล้ว/);
   assert.equal(JSON.stringify(missing).includes('โน้ต'), false);
   const failed = C.selectPhotoCopy(Object.assign({}, base, { canShareFiles: true, sharePhase: 'failed' }));
-  assert.equal(failed.action, 'retry');
-  assert.equal(failed.action === 'download', false);
+  assert.equal(failed.action, 'download');
+  assert.equal(failed.count, 8);
+  assert.equal(failed.toast, C.SHARE_FAILED_DOWNLOAD_TOAST);
+  assert.equal(C.selectPhotoCopy(Object.assign({}, base, { canShareFiles: true, sharePhase: 'in-progress' })).action, 'none');
   const denied = C.selectPhotoCopy(Object.assign({}, base, { canShareFiles: true, sharePhase: 'not-allowed' }));
   assert.equal(denied.action, 'retry');
   assert.equal(denied.toast, C.PRESS_AGAIN_TOAST);
@@ -61,6 +63,30 @@ test('a failed or missing share downloads every file, and cancel does not', () =
   assert.equal(cancel.action, 'cancel');
   assert.equal(cancel.toast, 'ยกเลิก');
   assert.equal(C.selectPhotoCopy({ count: 0, canShareFiles: true }).action, 'none');
+});
+
+test('an AbortError that comes back at once is a failed share, a slow one is a real cancel', () => {
+  assert.equal(C.classifyShareError('AbortError', 80), 'failed');
+  assert.equal(C.classifyShareError('AbortError', C.QUICK_ABORT_MS - 1), 'failed');
+  assert.equal(C.classifyShareError('AbortError', C.QUICK_ABORT_MS), 'abort');
+  assert.equal(C.classifyShareError('AbortError', 4000), 'abort');
+  assert.equal(C.classifyShareError('NotAllowedError', 50), 'not-allowed');
+  assert.equal(C.classifyShareError('InvalidStateError', 50), 'in-progress');
+  assert.equal(C.classifyShareError('TypeError', 50), 'failed');
+  assert.equal(C.classifyShareError(undefined, 50), 'failed');
+  assert.equal(C.selectPhotoCopy({ count: 8, canShareFiles: true, sharePhase: C.classifyShareError('AbortError', 3000) }).toast, 'ยกเลิก');
+  assert.equal(C.selectPhotoCopy({ count: 8, canShareFiles: true, sharePhase: C.classifyShareError('AbortError', 100) }).action, 'download');
+});
+
+test('file name, extension and MIME type agree with the real image type', () => {
+  assert.equal(C.shareFileType('image/webp'), 'image/webp');
+  assert.equal(C.shareFileType('image/png'), 'image/png');
+  assert.equal(C.shareFileType(''), 'image/jpeg');
+  assert.equal(C.shareFileType('application/octet-stream'), 'image/jpeg');
+  assert.equal(C.photoFileName('Nia', '304', 0, 'image/webp'), 'Nia_304_1.webp');
+  assert.equal(C.photoFileName('Nia', '304', 1, 'image/png'), 'Nia_304_2.png');
+  assert.equal(C.photoFileName('Nia', '304', 2, 'image/jpeg'), 'Nia_304_3.jpg');
+  assert.equal(C.photoFileName('Nia', '304', 3), 'Nia_304_4.jpg');
 });
 
 test('photo file names are sanitized jpeg names in storage order', () => {
@@ -89,9 +115,10 @@ test('the click shares prepared files without awaiting a network fetch', () => {
   assert.equal(share.includes('text:'), false);
   assert.equal(share.includes('title:'), false);
   assert.match(share, /แชร์รูปแล้ว/);
-  const denied = share.slice(share.indexOf("'not-allowed'"));
-  assert.match(denied, /next\.action === 'download'\) return/);
-  assert.equal(denied.includes('downloadAllPhotos'), false);
+  assert.match(share, /PC\.classifyShareError\(e && e\.name, Date\.now\(\) - startedAt\)/);
+  assert.match(share, /next\.action === 'none'\) return/);
+  assert.match(share, /next\.action === 'download'\) \{ downloadAllPhotos\(files\)/);
+  assert.match(share, /PC\.photoFileName|classifyShareError/);
   assert.match(fn, /กดคัดลอกรูปภาพอีกครั้ง/);
   const download = html.slice(html.indexOf('function downloadAllPhotos'), html.indexOf('function dropRoomShare'));
   assert.match(download, /a\.download = files\[i\]\.name/);
@@ -100,7 +127,7 @@ test('the click shares prepared files without awaiting a network fetch', () => {
   assert.match(download, /pagehide/);
   assert.equal(download.includes('setTimeout'), false);
   assert.match(html, /const allLocal = photos\.length && photos\.every/);
-  assert.match(html, /type: 'image\/jpeg'/);
+  assert.match(html, /PC\.shareFileType\(blob\.type\)/);
   assert.match(html, /mode: 'cors', credentials: 'omit'/);
   const open = html.slice(html.indexOf('function openDetailView'), html.indexOf('function closeDetailView'));
   assert.match(open, /prepareRoomShareFiles\(unitId\)/);
@@ -112,10 +139,10 @@ test('the click shares prepared files without awaiting a network fetch', () => {
   assert.match(html, /คัดลอกรูปภาพ \(\$\{pic\}\)/);
   assert.match(html, /class="dv-btn bg-brick-50 text-brick-700"/);
   assert.match(html, /#c2552d/);
-  assert.match(html, /photo-copy\.js\?v=6/);
-  assert.match(html, /const APP_VERSION = '9\.56'/);
+  assert.match(html, /photo-copy\.js\?v=7/);
+  assert.match(html, /const APP_VERSION = '9\.57'/);
   assert.match(read('sw.js'), /photo-copy\.js/);
-  assert.match(read('sw.js'), /const VERSION = 'v95'/);
+  assert.match(read('sw.js'), /const VERSION = 'v96'/);
   const features = read('features.js');
   assert.match(features, /v9\.28: cloudLink's sig does not match/);
   assert.match(features, /async function bgShareUpdate/);
