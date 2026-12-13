@@ -2857,6 +2857,26 @@ function preparedShareFiles(id) {
   const hit = roomShareReady.get(id);
   return hit && hit.files && hit.files.length ? hit.files : null;
 }
+/* v9.57: redraw a large photo as a smaller JPEG before sharing. Runs during the
+   prepare step on room open, never inside the tap, so navigator.share stays synchronous. */
+async function shrinkShareBlob(blob) {
+  const PC = window.MAX_PHOTO_COPY;
+  if (!blob || !PC || !PC.needsShareShrink || typeof createImageBitmap !== 'function') return blob;
+  let bmp = null;
+  try {
+    bmp = await createImageBitmap(blob);
+    if (!PC.needsShareShrink(bmp.width, bmp.height, blob.size)) return blob;
+    const size = PC.shareShrinkSize(bmp.width, bmp.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = size.width; canvas.height = size.height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size.width, size.height);
+    ctx.drawImage(bmp, 0, 0, size.width, size.height);
+    const out = await new Promise(res => canvas.toBlob(res, 'image/jpeg', PC.SHARE_JPEG_QUALITY));
+    return out && out.size ? out : blob;
+  } catch (e) { return blob; }
+  finally { try { bmp && bmp.close && bmp.close(); } catch (e) {} }
+}
 async function filesForPhotos(photos, u) {
   const PC = window.MAX_PHOTO_COPY;
   const allLocal = photos.length && photos.every(p => p && p.full && p.full.size);
@@ -2865,9 +2885,10 @@ async function filesForPhotos(photos, u) {
   for (let i = 0; i < photos.length; i++) {
     const blob = blobs[i];
     if (!blob || !blob.size) continue;
-    const type = PC ? PC.shareFileType(blob.type) : 'image/jpeg';
+    const out = await shrinkShareBlob(blob);
+    const type = PC ? PC.shareFileType(out.type) : 'image/jpeg';
     const name = PC ? PC.photoFileName(u && u.project, u && u.room, i, type) : ('photo_' + (i + 1) + '.jpg');
-    files.push(new File([blob], name, { type: type }));
+    files.push(new File([out], name, { type: type }));
   }
   return files;
 }
@@ -2926,10 +2947,9 @@ function sharePreparedNow(files) {
   const PC = window.MAX_PHOTO_COPY;
   let canShareFiles = false;
   try { canShareFiles = !!(navigator.canShare && navigator.canShare({ files: files })); } catch (e) { canShareFiles = false; }
-  const plan = PC ? PC.selectPhotoCopy({ count: files.length, canShareFiles: canShareFiles, sharePhase: 'untried' }) : { action: canShareFiles ? 'share' : 'download', toast: 'ดาวน์โหลดรูปแล้ว ถ้า Chrome ถาม ให้อนุญาตดาวน์โหลดหลายไฟล์' };
-  if (plan.action === 'download') {
-    downloadAllPhotos(files);
-    toast(plan.toast);
+  const plan = PC ? PC.selectPhotoCopy({ count: files.length, canShareFiles: canShareFiles, sharePhase: 'untried' }) : { action: canShareFiles ? 'share' : 'unsupported', toast: 'เครื่องนี้แชร์รูปไม่ได้' };
+  if (plan.action === 'unsupported') {
+    toast(plan.toast || 'เครื่องนี้แชร์รูปไม่ได้');
     return;
   }
   if (plan.action !== 'share') return;
@@ -2939,8 +2959,7 @@ function sharePreparedNow(files) {
     window.__lastShareError = { name: e && e.name, message: e && e.message, phase: phase, ms: Date.now() - startedAt, files: files.length };
     const next = PC ? PC.selectPhotoCopy({ count: files.length, canShareFiles: true, sharePhase: phase }) : { action: 'retry', toast: 'กดคัดลอกรูปภาพอีกครั้ง' };
     if (next.action === 'none') return;
-    if (next.action === 'download') { downloadAllPhotos(files); toast(next.toast); return; }
-    toast(next.toast || 'กดคัดลอกรูปภาพอีกครั้ง');
+    toast(next.toast || 'แชร์รูปไม่สำเร็จ ลองกดอีกครั้ง');
   });
 }
 function copyAndSharePhotos(unitId) {

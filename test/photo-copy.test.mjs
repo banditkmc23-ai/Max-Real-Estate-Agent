@@ -41,19 +41,17 @@ test('share of every file is photos only, even when notes exist and canShare wou
   assert.deepEqual(noNotes, { action: 'share', includeText: false, text: '' });
 });
 
-test('a failed or missing share downloads every file, and cancel does not', () => {
+test('the copy button only shares: a failed or missing share never downloads, and cancel says ยกเลิก', () => {
   const base = { count: 8, description: 'โน้ต รายละเอียดห้อง' };
   const missing = C.selectPhotoCopy(Object.assign({}, base, { canShareFiles: false, sharePhase: 'untried' }));
-  assert.equal(missing.action, 'download');
-  assert.equal(missing.count, 8);
+  assert.equal(missing.action, 'unsupported');
   assert.equal(missing.includeText, false);
   assert.equal(missing.text, '');
-  assert.match(missing.toast, /ดาวน์โหลดรูปแล้ว/);
+  assert.equal(missing.toast, 'เครื่องนี้แชร์รูปไม่ได้');
   assert.equal(JSON.stringify(missing).includes('โน้ต'), false);
   const failed = C.selectPhotoCopy(Object.assign({}, base, { canShareFiles: true, sharePhase: 'failed' }));
-  assert.equal(failed.action, 'download');
-  assert.equal(failed.count, 8);
-  assert.equal(failed.toast, C.SHARE_FAILED_DOWNLOAD_TOAST);
+  assert.equal(failed.action, 'retry');
+  assert.equal(failed.toast, 'แชร์รูปไม่สำเร็จ ลองกดอีกครั้ง');
   assert.equal(C.selectPhotoCopy(Object.assign({}, base, { canShareFiles: true, sharePhase: 'in-progress' })).action, 'none');
   const denied = C.selectPhotoCopy(Object.assign({}, base, { canShareFiles: true, sharePhase: 'not-allowed' }));
   assert.equal(denied.action, 'retry');
@@ -75,7 +73,19 @@ test('an AbortError that comes back at once is a failed share, a slow one is a r
   assert.equal(C.classifyShareError('TypeError', 50), 'failed');
   assert.equal(C.classifyShareError(undefined, 50), 'failed');
   assert.equal(C.selectPhotoCopy({ count: 8, canShareFiles: true, sharePhase: C.classifyShareError('AbortError', 3000) }).toast, 'ยกเลิก');
-  assert.equal(C.selectPhotoCopy({ count: 8, canShareFiles: true, sharePhase: C.classifyShareError('AbortError', 100) }).action, 'download');
+  assert.equal(C.selectPhotoCopy({ count: 8, canShareFiles: true, sharePhase: C.classifyShareError('AbortError', 100) }).action, 'retry');
+  assert.equal(C.selectPhotoCopy({ count: 8, canShareFiles: true, sharePhase: C.classifyShareError('AbortError', 100) }).toast, 'แชร์รูปไม่สำเร็จ ลองกดอีกครั้ง');
+});
+
+test('large share copies are shrunk to a 1600px long edge, small ones are left alone', () => {
+  assert.equal(C.SHARE_MAX_EDGE, 1600);
+  assert.equal(C.SHARE_JPEG_QUALITY, 0.85);
+  assert.equal(C.needsShareShrink(1200, 900, 300000), false);
+  assert.equal(C.needsShareShrink(4032, 3024, 3000000), true);
+  assert.equal(C.needsShareShrink(1500, 1000, C.SHARE_MAX_BYTES + 1), true);
+  assert.deepEqual(C.shareShrinkSize(4032, 3024), { width: 1600, height: 1200 });
+  assert.deepEqual(C.shareShrinkSize(3024, 4032), { width: 1200, height: 1600 });
+  assert.deepEqual(C.shareShrinkSize(1500, 1000), { width: 1500, height: 1000 });
 });
 
 test('file name, extension and MIME type agree with the real image type', () => {
@@ -117,7 +127,15 @@ test('the click shares prepared files without awaiting a network fetch', () => {
   assert.match(share, /แชร์รูปแล้ว/);
   assert.match(share, /PC\.classifyShareError\(e && e\.name, Date\.now\(\) - startedAt\)/);
   assert.match(share, /next\.action === 'none'\) return/);
-  assert.match(share, /next\.action === 'download'\) \{ downloadAllPhotos\(files\)/);
+  assert.equal(share.includes('downloadAllPhotos'), false);
+  assert.equal(share.includes('download'), false);
+  assert.match(share, /plan\.action === 'unsupported'/);
+  const prep = html.slice(html.indexOf('async function shrinkShareBlob'), html.indexOf('async function filesForPhotos'));
+  assert.match(prep, /createImageBitmap\(blob\)/);
+  assert.match(prep, /canvas\.toBlob\(res, 'image\/jpeg', PC\.SHARE_JPEG_QUALITY\)/);
+  const files = html.slice(html.indexOf('async function filesForPhotos'), html.indexOf('function downloadAllPhotos'));
+  assert.match(files, /const out = await shrinkShareBlob\(blob\)/);
+  assert.equal(fs.readFileSync(new URL('photo-copy.js', root), 'utf8').includes("action: 'download'"), false);
   assert.match(share, /PC\.photoFileName|classifyShareError/);
   assert.match(fn, /กดคัดลอกรูปภาพอีกครั้ง/);
   const download = html.slice(html.indexOf('function downloadAllPhotos'), html.indexOf('function dropRoomShare'));
@@ -127,7 +145,7 @@ test('the click shares prepared files without awaiting a network fetch', () => {
   assert.match(download, /pagehide/);
   assert.equal(download.includes('setTimeout'), false);
   assert.match(html, /const allLocal = photos\.length && photos\.every/);
-  assert.match(html, /PC\.shareFileType\(blob\.type\)/);
+  assert.match(html, /PC\.shareFileType\(out\.type\)/);
   assert.match(html, /mode: 'cors', credentials: 'omit'/);
   const open = html.slice(html.indexOf('function openDetailView'), html.indexOf('function closeDetailView'));
   assert.match(open, /prepareRoomShareFiles\(unitId\)/);
