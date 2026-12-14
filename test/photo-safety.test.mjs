@@ -151,7 +151,7 @@ test('client source no longer infers photo deletes and pulls before the first pu
   assert.match(html, /function coverSrc/);
   assert.match(html, /function markPhotosUserDeleted/);
   assert.match(html, /SYNC\.notePhotoDeleted/);
-  assert.match(read('sw.js'), /const VERSION = 'v96'/);
+  assert.match(read('sw.js'), /const VERSION = 'v97'/);
   assert.match(read('sw.js'), /unit-shape\.js/);
   assert.match(sync, /canonicalJson/);
   assert.match(sync, /needsFullPullBeforePush/);

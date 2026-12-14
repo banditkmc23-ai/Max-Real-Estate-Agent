@@ -178,7 +178,7 @@ test('the client fetches the summary view, does not ack it, and the SQL stays se
   assert.match(html, /function cloudCover/);
   assert.match(html, /function useCloudCover/);
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = 'v96'/);
+  assert.match(sw, /const VERSION = 'v97'/);
   assert.match(sw, /room-summary\.js/);
   new Function(sync);
   new Function(read('room-summary.js'));

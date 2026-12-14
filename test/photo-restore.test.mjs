@@ -277,7 +277,7 @@ test('settings shows กู้รูป only in the sheet, version 9.57, and the
   assert.match(html, /photo-restore\.js\?v=46/);
   assert.match(html, /PHOTO_RESTORE\.refresh\(\)/);
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = 'v96'/);
+  assert.match(sw, /const VERSION = 'v97'/);
   assert.match(sw, /photo-restore\.js/);
   assert.match(sw, /\/restore\//);
   const sync = read('sync.js');

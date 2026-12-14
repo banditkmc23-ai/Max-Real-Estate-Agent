@@ -1,5 +1,5 @@
 // MAX Agent service worker: network-first (bypassing HTTP cache) for same-origin files, cache-first for pinned CDN assets.
-const VERSION = 'v96';
+const VERSION = 'v97';
 const SHELL = `max-shell-${VERSION}`;
 const STATIC = `max-static-${VERSION}`;
 // html2canvas, jsPDF, SheetJS and Leaflet are loaded on demand and cached on first use, not at install.
@@ -32,6 +32,12 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       try {
         const res = await fetch(req, { cache: 'no-cache' });
+        // A broken GitHub Pages deploy can answer 200 with an empty body. Never cache that, and keep the last good copy.
+        if (res.ok && res.headers.get('content-length') === '0') {
+          const good = await caches.match(req, { ignoreSearch: true }) || (req.mode === 'navigate' ? await caches.match('index.html') : null);
+          if (good) return good;
+          return res;
+        }
         if (res.ok && !url.pathname.includes('/restore/')) (await caches.open(SHELL)).put(req, res.clone());
         return res;
       } catch {
