@@ -160,7 +160,7 @@ test('the click shares prepared files without awaiting a network fetch', () => {
   assert.match(html, /photo-copy\.js\?v=7/);
   assert.match(html, /const APP_VERSION = '9\.57'/);
   assert.match(read('sw.js'), /photo-copy\.js/);
-  assert.match(read('sw.js'), /const VERSION = 'v96'/);
+  assert.match(read('sw.js'), /const VERSION = 'v97'/);
   const features = read('features.js');
   assert.match(features, /v9\.28: cloudLink's sig does not match/);
   assert.match(features, /async function bgShareUpdate/);
@@ -177,4 +177,12 @@ test('the main script parses, so photo prefetch cannot blank the home screen', (
   assert.equal((prep.match(/const hit =/g) || []).length, 1);
   assert.equal(main.includes('photoCopyCursor'), false);
   assert.equal(main.includes('clipboard.write(['), false);
+});
+
+test('service worker keeps the last good copy when Pages answers 200 with an empty body', () => {
+  const sw = read('sw.js');
+  assert.ok(sw.includes("res.headers.get('content-length') === '0'"));
+  const guard = sw.slice(sw.indexOf("content-length') === '0'"), sw.indexOf("if (res.ok && !url.pathname.includes('/restore/'))"));
+  assert.ok(guard.includes('caches.match(req, { ignoreSearch: true })'));
+  assert.equal(guard.includes('.put('), false);
 });

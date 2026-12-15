@@ -56,7 +56,7 @@ test('the agent page saves on hide and restores after local render, without touc
   const html = read('index.html');
   const sw = read('sw.js');
   assert.match(html, /const APP_VERSION = '9.57'/);
-  assert.match(sw, /const VERSION = 'v96'/);
+  assert.match(sw, /const VERSION = 'v97'/);
   assert.match(sw, /view-state\.js/);
   assert.match(html, /view-state\.js/);
   assert.match(html, /pagehide/);
