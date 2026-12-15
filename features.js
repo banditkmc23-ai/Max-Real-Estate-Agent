@@ -1326,6 +1326,8 @@ if (typeof _persist === 'function') window.persist = function () {
   try {
     units_().forEach(u => {
       const prev = snap[u.id];
+      // v9.58: the status-deal popup asks the commission itself; don't ask again.
+      if (window.__sdSkipComm) { snap[u.id] = u.status; return; }
       if (DEAL.includes(u.status) && prev !== u.status && !(prev === 'RESERVED' && u.status === 'OCCUPIED' && comms.some(c => c.unitId === u.id && c.ym >= ymOf(new Date(Date.now() - 62 * 864e5))))) {
         if (!queue.some(q => q.id === u.id)) queue.push({ id: u.id, status: u.status });
       }
