@@ -157,7 +157,7 @@ test('the client fetches the summary view, does not ack it, and the SQL stays se
   assert.match(preview, /delete st\.r\[k\]/);
   assert.equal(preview.includes('st.r[k] ='), false);
   assert.match(preview, /delete st\.cloudHash\[k\]/);
-  assert.match(sync, /unit_list_summary/);
+  assert.match(sync, /unitListSummary/);
   assert.match(sync, /pushDecision/);
   assert.match(sync, /upgradeSummaries/);
   assert.match(sync, /startPreview\(\)/);
@@ -173,12 +173,12 @@ test('the client fetches the summary view, does not ack it, and the SQL stays se
   assert.doesNotMatch(sql, /grant [^;]*to service_role/i);
   assert.doesNotMatch(sql, /to anon/);
   const html = read('index.html');
-  assert.match(html, /const APP_VERSION = '9.59'/);
+  assert.match(html, /const APP_VERSION = '9.60'/);
   assert.match(html, /room-summary\.js\?v=2/);
   assert.match(html, /function cloudCover/);
   assert.match(html, /function useCloudCover/);
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = 'v98'/);
+  assert.match(sw, /const VERSION = 'v99'/);
   assert.match(sw, /room-summary\.js/);
   new Function(sync);
   new Function(read('room-summary.js'));

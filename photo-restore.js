@@ -263,6 +263,7 @@
   }
   async function listNames(sb, userId) {
     var names = new Set();
+    if (!sb || sb.isCloudflare || !sb.storage || !sb.storage.from) return names;
     var offset = 0;
     for (;;) {
       var res = await sb.storage.from('user-photos').list(userId, { limit: 1000, offset: offset });
@@ -278,7 +279,9 @@
     var map = new Map();
     for (var i = 0; i < ids.length; i += 80) {
       var chunk = ids.slice(i, i + 80);
-      var res = await sb.from('user_docs').select('id,data,rev,deleted').eq('kind', 'photo').in('id', chunk);
+      var res = (sb && sb.db && sb.db.getDocsByIds)
+        ? await sb.db.getDocsByIds('photo', chunk)
+        : await sb.from('user_docs').select('id,data,rev,deleted').eq('kind', 'photo').in('id', chunk);
       if (res.error) throw res.error;
       (res.data || []).forEach(function (row) { map.set(row.id, row); });
     }
@@ -315,6 +318,7 @@
       },
       sha256: sha256Hex,
       objectUrl: function (path) {
+        if (sb && sb.isCloudflare) return (sb.origin || 'https://max-agent-photos.max-agent-kmc.workers.dev') + '/u/' + path;
         return projectUrl().replace(/\/$/, '') + '/storage/v1/object/authenticated/user-photos/' + path;
       },
       upload: async function (spec) {

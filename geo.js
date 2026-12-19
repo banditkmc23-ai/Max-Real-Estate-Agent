@@ -1,11 +1,11 @@
 /* MAX public pages: condo coords, nearest station, room cards, swipe rows (shared by agent.html + room.html) */
 (function(){
-const SB='https://ekpavjlebbclapjdupwf.supabase.co',KEY=window.MAXGEO_KEY;
+const API='https://max-agent-photos.max-agent-kmc.workers.dev',SB=API;
 const ST=[['BTS','อ่อนนุช',13.7056,100.6009],['BTS','พระโขนง',13.7151,100.5916],['BTS','เอกมัย',13.7196,100.5852],['BTS','ทองหล่อ',13.7243,100.5792],['BTS','พร้อมพงษ์',13.7305,100.5697],['BTS','อโศก',13.7370,100.5604],['BTS','นานา',13.7405,100.5550],['BTS','เพลินจิต',13.7430,100.5490],['BTS','ชิดลม',13.7441,100.5430],['BTS','บางจาก',13.6968,100.6054],['BTS','ปุณณวิถี',13.6894,100.6089],['BTS','อุดมสุข',13.6799,100.6095],['BTS','บางนา',13.6683,100.6046],['BTS','แบริ่ง',13.6614,100.6017],['BTS','อารีย์',13.7797,100.5446],['BTS','สะพานควาย',13.7937,100.5497],['BTS','อนุสาวรีย์ชัยฯ',13.7627,100.5372],['BTS','พญาไท',13.7566,100.5339],['BTS','สยาม',13.7456,100.5341],['BTS','ศาลาแดง',13.7286,100.5343],['BTS','ช่องนนทรี',13.7236,100.5294],['MRT','สุขุมวิท',13.7378,100.5610],['MRT','เพชรบุรี',13.7486,100.5634],['MRT','พระราม 9',13.7576,100.5650],['MRT','ศูนย์สิริกิติ์',13.7230,100.5600],['MRT','ศูนย์วัฒนธรรม',13.7660,100.5700],['MRT','ห้วยขวาง',13.7785,100.5735],['MRT','สุทธิสาร',13.7893,100.5741],['MRT','รัชดาภิเษก',13.7990,100.5745],['MRT','ลุมพินี',13.7255,100.5455],['MRT','คลองเตย',13.7222,100.5537],['MRT','สามย่าน',13.7322,100.5297],['ARL','รามคำแหง',13.7429,100.6005],['ARL','มักกะสัน',13.7510,100.5610]];
 const norm=p=>{const s=String(p||'');let k=s.replace(/\(.*?\)/g,'').replace(/[^\x00-\x7f]+/g,'').replace(/\s+/g,' ').trim().toLowerCase();return k||s.replace(/\s+/g,' ').trim().toLowerCase()};
 const dist=(a,b,c,d)=>Math.hypot((d-b)*108000,(c-a)*110600);
 let P=null;
-async function coords(){if(P)return P;P={};try{const r=await fetch(SB+'/rest/v1/projects?select=key,name,lat,lng',{headers:{apikey:KEY,Authorization:'Bearer '+KEY}});(await r.json()).forEach(x=>P[x.key]=x)}catch(e){}return P}
+async function coords(){if(P)return P;P={};try{const r=await fetch(API+'/api/projects');(await r.json()).forEach(x=>P[x.key]=x)}catch(e){}return P}
 function attach(rooms){rooms.forEach(r=>{const x=P&&P[norm(r.p)];if(x){r.lat=x.lat;r.lng=x.lng;r.cn=x.name;let b,bd=1e9;for(const s of ST){const d=dist(r.lat,r.lng,s[2],s[3]);if(d<bd){bd=d;b=s}}r.sl=b[0];r.sn=b[1];r.sm=Math.round(bd*1.25/50)*50}else{r.cn=String(r.p||'').replace(/\s*\(.*?\)/g,'').trim()}});return rooms}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Number(n||0).toLocaleString('en-US');

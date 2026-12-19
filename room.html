@@ -16,8 +16,8 @@
 <meta name="twitter:card" content="summary">
 <meta property="og:image" content="https://banditkmc23-ai.github.io/Max-Real-Estate-Agent/icons/icon-512.png">
 <link rel="icon" type="image/png" href="apple-touch-icon.png">
-<link rel="preconnect" href="https://ekpavjlebbclapjdupwf.supabase.co">
-<link rel="preconnect" href="https://ekpavjlebbclapjdupwf.supabase.co" crossorigin>
+<link rel="preconnect" href="https://max-agent-photos.max-agent-kmc.workers.dev">
+<link rel="preconnect" href="https://max-agent-photos.max-agent-kmc.workers.dev" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -77,13 +77,13 @@ a{color:inherit;text-decoration:none}
  .pill{top:16px}
 }
 </style>
-<script>window.MAXGEO_KEY='sb_publishable_XJ1PWYWqWWN571OTaGpjRg_0owD5pyW';</script><script src="catalog-covers.js?v=2"></script><script src="geo.js?v=2"></script><script src="tiktok-link.js?v=1"></script>
+<script src="catalog-covers.js?v=2"></script><script src="geo.js?v=3"></script><script src="tiktok-link.js?v=1"></script>
 </head>
 <body>
 <div id="app"></div>
 <script>
 (function () {
-  const SB_URL = 'https://ekpavjlebbclapjdupwf.supabase.co', SB_KEY = 'sb_publishable_XJ1PWYWqWWN571OTaGpjRg_0owD5pyW';
+  const API_URL = 'https://max-agent-photos.max-agent-kmc.workers.dev';
   const B = '#c2552d';
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const baht = n => '฿' + Number(n || 0).toLocaleString('th-TH');
@@ -108,10 +108,10 @@ a{color:inherit;text-decoration:none}
     const G = window.MAXGEO; if (!G) return;
     try {
       if (NB && NB.rid === rid) { box.innerHTML = NB.html(); return; }
-      const h = { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' };
-      const cat = await (await fetch(`${SB_URL}/rest/v1/rpc/room_catalog`, { method: 'POST', headers: h, body: JSON.stringify({ rid }) })).json();
+      const catRes = await (await fetch(`${API_URL}/api/room_catalog?rid=${encodeURIComponent(rid)}`)).json();
+      const cat = catRes && catRes.id;
       if (!cat || typeof cat !== 'string') return;
-      const [j] = await Promise.all([fetch(`${SB_URL}/functions/v1/share-room?cat=${cat}`, { headers: h }).then(r => r.json()), G.coords()]);
+      const [j] = await Promise.all([fetch(`${API_URL}/api/share-room?cat=${encodeURIComponent(cat)}`).then(r => r.json()), G.coords()]);
       const all = G.attach((j.data && j.data.rooms) || []); const me = all.find(r => r.id === rid) || G.attach([{ p: d.p }])[0];
       const sale = d.sale && !d.rent, mode = sale ? 'sale' : 'rent';
       const L = all.filter(r => r.id !== rid && (sale ? r.sale > 0 : r.rent > 0)).map(r => { r._d = me.lat && r.lat ? (r.cn === me.cn ? -1 : G.dist(me.lat, me.lng, r.lat, r.lng)) : 1e9; return r; }).sort((a, b) => a._d - b._d).slice(0, 5);
@@ -129,7 +129,7 @@ a{color:inherit;text-decoration:none}
     let d = DC;
     if (qid && !d) {
       document.getElementById('app').innerHTML = `<p class="mut" style="text-align:center;margin-top:96px">${T('กำลังโหลด...', 'Loading...')}</p>`;
-      const get = async id => { const r = await fetch(`${SB_URL}/functions/v1/share-room?id=${encodeURIComponent(id)}`, { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY } }); const j = await r.json(); if (!r.ok || !j.data) throw 0; if (j.id && j.id !== qid) history.replaceState(null, '', location.pathname + '?id=' + j.id); return j.data; };
+      const get = async id => { const r = await fetch(`${API_URL}/api/share-room?id=${encodeURIComponent(id)}`); const j = await r.json(); if (!r.ok || !j.data) throw 0; if (j.id && j.id !== qid) history.replaceState(null, '', location.pathname + '?id=' + j.id); return j.data; };
       // links glued to following text (e.g. r/K82gDC01.jpg) -> try the 6-char room id
       try { try { d = await get(qid); } catch (e) { if (qid.length > 6 && /^[A-Za-z0-9]{6}/.test(qid)) { d = await get(qid.slice(0, 6)); history.replaceState(null, '', location.pathname + '?id=' + qid.slice(0, 6)); } else throw e; } }
       catch (e) { return fail(T('ไม่พบห้องนี้ หรือการเชื่อมต่อมีปัญหา กรุณาลองใหม่', 'Room not found, or a connection problem. Please try again.')); }

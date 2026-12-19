@@ -145,10 +145,10 @@ async function tinyThumb(unitId, w, q) {
 const BASE = () => location.origin + location.pathname.replace(/[^/]*$/, '') + 'room.html';
 let shareState = {}; let shareNote = '';
 const SB_URL = 'https://ekpavjlebbclapjdupwf.supabase.co';
-const SB_KEY = 'sb_publishable_XJ1PWYWqWWN571OTaGpjRg_0owD5pyW';
-const SB_H = { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY };
+const API_URL = (window.MAX_PHOTO_SAFETY && window.MAX_PHOTO_SAFETY.R2_ORIGIN) || 'https://max-agent-photos.max-agent-kmc.workers.dev';
+const SB_H = {};
 const PUBP = SB_URL + '/storage/v1/object/public/room-photos/';
-const R2_ORIGIN = (window.MAX_PHOTO_SAFETY && window.MAX_PHOTO_SAFETY.R2_ORIGIN) || 'https://max-agent-photos.max-agent-kmc.workers.dev';
+const R2_ORIGIN = API_URL;
 const R2_PUB = R2_ORIGIN + '/r/';
 const isPubUrl = u => typeof u === 'string' && (u.startsWith(PUBP) || u.startsWith(R2_PUB));
 async function r2AuthH() { const h = await authH(); return { Authorization: h.Authorization }; }
@@ -161,7 +161,7 @@ async function r2Exists(url) {
   try { const r = await fetch(url, { method: 'HEAD', cache: 'no-store' }); return !!(r && r.ok); } catch (e) { return false; }
 }
 // share-room writes need the owner's login token
-async function authH() { let s = null; try { s = FX.sbc && (await FX.sbc.auth.getSession()).data.session; } catch (e) {} if (!s || !s.access_token) throw new Error('กรุณาเข้าสู่ระบบก่อนแชร์ลิงก์'); return { apikey: SB_KEY, Authorization: 'Bearer ' + s.access_token }; }
+async function authH() { let s = null; try { s = FX.sbc && (await FX.sbc.auth.getSession()).data.session; } catch (e) {} if (!s || !s.access_token) throw new Error('กรุณาเข้าสู่ระบบก่อนแชร์ลิงก์'); return { Authorization: 'Bearer ' + s.access_token }; }
 const cloudCache = {};
 // eslint-disable-next-line
 const _rid = () => { const a = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const r = crypto.getRandomValues(new Uint8Array(6)); return Array.from(r, x => a[x % a.length]).join(''); };
@@ -208,7 +208,7 @@ async function thumbExists(url) {
   try { const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0' }, cache: 'no-store' }); return !!(r && (r.ok || r.status === 206)); } catch (e) { return false; }
 }
 async function signCoverThumbs(items) {
-  const r = await fetch(`${SB_URL}/functions/v1/share-room`, { method: 'POST', headers: { ...(await authH()), 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'cover-thumbs', covers: items.slice(0, 30) }) });
+  const r = await fetch(`${API_URL}/api/share-room`, { method: 'POST', headers: { ...(await authH()), 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'cover-thumbs', covers: items.slice(0, 30) }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(r.status === 401 ? 'กรุณาเข้าสู่ระบบก่อน' : ('cover-thumbs ' + r.status));
   return j.uploads || [];
@@ -331,7 +331,7 @@ function shareDecision(opts) {
 }
 async function publishedImgs(id) {
   try {
-    const r = await fetch(`${SB_URL}/functions/v1/share-room?id=${encodeURIComponent(id)}`, { headers: SB_H });
+    const r = await fetch(`${API_URL}/api/share-room?id=${encodeURIComponent(id)}`);
     if (!r.ok) return null;
     const j = await r.json();
     if (!j || !j.data || typeof j.data !== 'object') return null;
@@ -363,7 +363,7 @@ async function cloudLink(u, o, withPhotos) {
     return linkOf(sh.id);
   }
   const say = t => { const el = $('fxShareLink'); if (el) el.textContent = t; if (shareProg) shareProg(t); };
-  const call = async body => { const r = await fetch(`${SB_URL}/functions/v1/share-room`, { method: 'POST', headers: { ...(await authH()), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok || !j.id) throw new Error('share-room ' + r.status + ' ' + (j.error || '')); return j; };
+  const call = async body => { const r = await fetch(`${API_URL}/api/share-room`, { method: 'POST', headers: { ...(await authH()), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok || !j.id) throw new Error('share-room ' + r.status + ' ' + (j.error || '')); return j; };
   // photos that already have a public cloud URL are reused as-is; new photos upload to Cloudflare R2
   const needKey = sorted.filter(p => !(p.url && isPubUrl(p.url)));
   const coverKey = sorted[0] ? sorted[0].id : '';
@@ -614,7 +614,7 @@ async function shareFp(u) {
 }
 async function inferOpts(u) {
   try {
-    const r = await fetch(`${SB_URL}/functions/v1/share-room?id=${encodeURIComponent(u.share.id)}`, { headers: SB_H }); if (!r.ok) return null;
+    const r = await fetch(`${API_URL}/api/share-room?id=${encodeURIComponent(u.share.id)}`); if (!r.ok) return null;
     const d = (await r.json()).data; if (!d) return null;
     if (!(d.imgs && d.imgs.length) && !u.share.cover) return null;   // text-only link: nothing to refresh
     return { hideRoom: !!d.hr || !d.r, showPhone: !!(d.a && d.a.ph), photo: true };
@@ -657,7 +657,7 @@ FX.scheduleShareUpdate = (ms) => { clearTimeout(bgTimer); bgTimer = setTimeout((
 { const _pp = window.persist; if (_pp) window.persist = function () { const r = _pp.apply(this, arguments); FX.scheduleShareUpdate(); return r; }; }
 addEventListener('online', () => FX.scheduleShareUpdate(3000));
 setInterval(() => FX.scheduleShareUpdate(0), 180000);
-FX.sb = { url: SB_URL, h: SB_H, auth: authH };
+FX.sb = { url: API_URL, h: SB_H, auth: authH };
 FX.shareRetry = () => renderShare();
 FX.shareLong = async function () {
   const u = units_().find(x => x.id === shareState.id); if (!u) return; const el = $('fxShareBody');
@@ -1290,7 +1290,7 @@ async function publish(progress) {
       const u = list[i]; say(`เตรียมลิงก์ห้อง ${i + 1}/${list.length}...`);
       if (!(u.share && u.share.id)) { try { await FX.buildRoomLink(u, { photo: true, hideRoom: true, showPhone: so.showPhone !== false }); } catch (e) { console.warn('room link failed', u.id, e); continue; } }
       if (!(u.share && u.share.id)) continue;
-      if (!u.share.cover) { try { const r = await fetch(`${FX.sb.url}/functions/v1/share-room?id=${u.share.id}`, { headers: FX.sb.h }); const j = await r.json(); u.share.cover = (j.data && j.data.imgs && j.data.imgs[0]) || ''; } catch (e) {} }
+      if (!u.share.cover) { try { const r = await fetch(`${FX.sb.url}/api/share-room?id=${u.share.id}`); const j = await r.json(); u.share.cover = (j.data && j.data.imgs && j.data.imgs[0]) || ''; } catch (e) {} }
       rooms.push({ id: u.share.id, p: u.project || '', b: u.building || '', t: u.type || '', sz: Number(u.size) || 0, bt: u.bath || '', f: u.floor || '', vw: u.view || '', rent: Number(u.rent) || 0, sale: Number(u.salePrice) || 0, cover: u.share.cover || '' });
     }
     try { window.persist(); } catch (e) {}
@@ -1298,7 +1298,7 @@ async function publish(progress) {
     const c = getC(); const c2 = cfg();
     const secret = c && c.secret || Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('');
     const body = { action: 'catalog', id: c && c.id || '', secret, agent: { n: c2.agentName || '', l: c2.lineId || '', ph: c2.phone || '', av: await avatarThumb() }, rooms };
-    const r = await fetch(`${FX.sb.url}/functions/v1/share-room`, { method: 'POST', headers: { ...(await FX.sb.auth()), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch(`${FX.sb.url}/api/share-room`, { method: 'POST', headers: { ...(await FX.sb.auth()), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.id) throw new Error(r.status === 429 ? 'อัปเดตถี่เกินไป รอสักครู่' : r.status === 403 ? 'แก้หน้านี้จากเครื่องนี้ไม่ได้' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ (' + r.status + ')');
     const nc = { id: j.id, secret, sig: sigOf(), at: Date.now(), count: j.count, first: !(c && c.id) };

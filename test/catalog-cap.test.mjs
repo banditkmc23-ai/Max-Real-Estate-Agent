@@ -152,7 +152,7 @@ function bootPublisher() {
       let body = null;
       if (typeof opt.body === 'string') body = JSON.parse(opt.body);
       calls.push({ url: String(url), method, body });
-      if (String(url).includes('/functions/v1/share-room') && method === 'POST' && body && body.action === 'catalog') {
+      if (String(url).includes('/api/share-room') && method === 'POST' && body && body.action === 'catalog') {
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ id: 'BPCS2D', count: body.rooms.length }) });
       }
       return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'unexpected' }) });
@@ -346,7 +346,7 @@ test('the public catalog page renders all 500 rooms in the list and in a zone', 
     scrollTo() {},
     fetch(url) {
       const u = String(url);
-      if (u.includes('/functions/v1/share-room?cat=')) {
+      if (u.includes('/api/share-room?cat=')) {
         return Promise.resolve({ ok: true, json: async () => ({ data: { v: 1, agent: { n: 'Max', l: '@max', ph: '0622423154' }, rooms }, updated_at: '2026-11-19T12:23:00.000Z' }) });
       }
       if (u.includes('/rest/v1/projects')) return Promise.resolve({ ok: true, json: async () => [] });

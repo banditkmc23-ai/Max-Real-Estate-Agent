@@ -125,7 +125,7 @@ test('cards request a thumb only when it is near the viewport', () => {
 
 test('public catalog page does not request a photo count for every room', () => {
   const agent = read('agent.html');
-  assert.match(agent, /rel="preconnect" href="https:\/\/ekpavjlebbclapjdupwf\.supabase\.co"/);
+  assert.match(agent, /rel="preconnect" href="https:\/\/max-agent-photos\.max-agent-kmc\.workers\.dev"/);
   assert.match(agent, /catalog-covers\.js/);
   assert.match(agent, /G\.bindCovers\(body\)/);
   assert.match(agent, /COUNT_AT_ONCE=2/);
