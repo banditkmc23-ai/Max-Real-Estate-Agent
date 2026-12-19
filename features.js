@@ -148,6 +148,18 @@ const SB_URL = 'https://ekpavjlebbclapjdupwf.supabase.co';
 const SB_KEY = 'sb_publishable_XJ1PWYWqWWN571OTaGpjRg_0owD5pyW';
 const SB_H = { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY };
 const PUBP = SB_URL + '/storage/v1/object/public/room-photos/';
+const R2_ORIGIN = (window.MAX_PHOTO_SAFETY && window.MAX_PHOTO_SAFETY.R2_ORIGIN) || 'https://max-agent-photos.max-agent-kmc.workers.dev';
+const R2_PUB = R2_ORIGIN + '/r/';
+const isPubUrl = u => typeof u === 'string' && (u.startsWith(PUBP) || u.startsWith(R2_PUB));
+async function r2AuthH() { const h = await authH(); return { Authorization: h.Authorization }; }
+async function r2Put(relPath, blob) {
+  const h = await r2AuthH();
+  const r = await fetch(R2_PUB + relPath, { method: 'PUT', headers: { ...h, 'Content-Type': 'image/jpeg' }, body: blob }).catch(() => null);
+  return !!(r && r.ok);
+}
+async function r2Exists(url) {
+  try { const r = await fetch(url, { method: 'HEAD', cache: 'no-store' }); return !!(r && r.ok); } catch (e) { return false; }
+}
 // share-room writes need the owner's login token
 async function authH() { let s = null; try { s = FX.sbc && (await FX.sbc.auth.getSession()).data.session; } catch (e) {} if (!s || !s.access_token) throw new Error('กรุณาเข้าสู่ระบบก่อนแชร์ลิงก์'); return { apikey: SB_KEY, Authorization: 'Bearer ' + s.access_token }; }
 const cloudCache = {};
@@ -207,6 +219,14 @@ async function ensureCoverThumb(url, blob) {
     const spec = C && C.parseCover(url);
     if (!spec || spec.already) return;
     if (await thumbExists(spec.thumb)) return;
+    if (spec.isR2) {
+      const tPath = spec.thumb.slice(R2_PUB.length);
+      if (!C.safeThumbPath(tPath)) return;
+      const src = blob || await (await fetch(spec.full)).blob();
+      const tb = await jpegCover(src);
+      if (tb && tb.size >= 80 && tb.size <= 120000) await r2Put(tPath, tb);
+      return;
+    }
     const ups = await signCoverThumbs([{ id: spec.id, file: spec.file }]);
     const u = (ups || []).find(x => x && x.token && x.id === spec.id && C.safeThumbPath(x.path));
     if (!u) return;
@@ -274,7 +294,7 @@ async function offloadUploaded(sorted, sent, urls) {
   if (urls.length !== sorted.length) return;
   for (let i = 0; i < sorted.length; i++) {
     const p = sorted[i], url = urls[i];
-    if (sent[i] !== 'new' || !p.full || !url || !url.startsWith(SB_URL + '/storage/v1/object/public/room-photos/')) continue;
+    if (sent[i] !== 'new' || !p.full || !url || !isPubUrl(url)) continue;
     try {
       const r = await fetch(url, { cache: 'no-store' });
       if (!r.ok || !(r.headers.get('content-type') || '').startsWith('image/') || (await r.blob()).size < 100) continue;
@@ -316,7 +336,7 @@ async function publishedImgs(id) {
     const j = await r.json();
     if (!j || !j.data || typeof j.data !== 'object') return null;
     const imgs = Array.isArray(j.data.imgs) ? j.data.imgs : [];
-    return imgs.filter(u => typeof u === 'string' && u.startsWith(PUBP));
+    return imgs.filter(u => isPubUrl(u));
   } catch (e) { console.warn('share: read published imgs failed', id, e); return null; }
 }
 // photos the user deleted in the app: remembered so the next share commit also removes their files from the cloud (room-photos/<room>/p-<key>.jpg)
@@ -344,48 +364,55 @@ async function cloudLink(u, o, withPhotos) {
   }
   const say = t => { const el = $('fxShareLink'); if (el) el.textContent = t; if (shareProg) shareProg(t); };
   const call = async body => { const r = await fetch(`${SB_URL}/functions/v1/share-room`, { method: 'POST', headers: { ...(await authH()), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok || !j.id) throw new Error('share-room ' + r.status + ' ' + (j.error || '')); return j; };
-  // photos that already have a public cloud URL are reused as-is; the rest get a stable per-room path
-  const needKey = sorted.filter(p => !(p.url && p.url.startsWith(PUBP)));
+  // photos that already have a public cloud URL are reused as-is; new photos upload to Cloudflare R2
+  const needKey = sorted.filter(p => !(p.url && isPubUrl(p.url)));
   const coverKey = sorted[0] ? sorted[0].id : '';
   const ogFresh = !!sorted[0] && !(sh && sh.og && sh.ogKey === coverKey);
   say('กำลังตรวจรูปบนคลาวด์...');
-  const init = await call({ action: 'init', keys: needKey.map(photoKey), og: ogFresh, ...(sh ? { id: sh.id, secret: sh.secret } : {}) });
-  const byKey = new Map((init.uploads || []).map(x => [x.key, x]));
+  const init = await call({ action: 'init', storage: 'r2', keys: [], og: ogFresh, ...(sh ? { id: sh.id, secret: sh.secret } : {}) });
+  const r2Id = init.id, r2V = init.v || Date.now().toString(36);
   const images = [], sent = [], jobs = [], failed = new Set(); let done = 0;
-  const todo = (init.uploads || []).filter(x => !x.exists).length;
+  const todo = needKey.length;
   for (const p of sorted) {
-    if (p.url && p.url.startsWith(PUBP)) { images.push({ url: p.url }); sent.push(null); continue; }
-    const up = byKey.get(photoKey(p)); if (!up) { failed.add(p.id); images.push(null); sent.push(null); continue; }
-    images.push({ url: up.url }); sent.push(p.full ? 'new' : null);
-    if (up.exists) {
-      if (up.thumb && up.thumb.token) jobs.push(async () => { try { const src = p.full || (W.fullBlobOf ? await W.fullBlobOf(p) : p.thumb); if (src) await uploadSignedThumb(up.thumb, src); } catch (e) { console.warn('thumb skipped', p.id, e); } });
-      continue;
-    }
+    if (p.url && isPubUrl(p.url)) { images.push({ url: p.url }); sent.push(null); continue; }
+    const k = photoKey(p), relPath = `${r2Id}/p-${k}.jpg`, url = R2_PUB + relPath, tPath = `${r2Id}/p-${k}-t.jpg`;
+    images.push({ url }); sent.push(p.full ? 'new' : null);
     jobs.push(async () => {
+      let ok = await r2Exists(url);
       let jpg = null;
-      try { const src = p.full || (W.fullBlobOf ? await W.fullBlobOf(p) : p.thumb); for (const [m, q] of [[1080, 0.72], [1080, 0.6], [900, 0.6]]) { jpg = await toJpeg(src, m, q); if (jpg.size <= 600000) break; } } catch (e) { jpg = null; }
-      let ok = false;
-      for (let t = 0; jpg && t < 3 && !ok; t++) { const r = await fetch(`${SB_URL}/storage/v1/object/upload/sign/room-photos/${up.path}?token=${encodeURIComponent(up.token)}`, { method: 'PUT', headers: { ...SB_H, 'Content-Type': 'image/jpeg', 'x-upsert': 'true' }, body: jpg }).catch(() => null); ok = !!(r && r.ok); }
-      if (ok && up.thumb && up.thumb.token) { try { await uploadSignedThumb(up.thumb, jpg); } catch (e) { console.warn('thumb skipped', p.id, e); } }
+      if (!ok) {
+        try { const src = p.full || (W.fullBlobOf ? await W.fullBlobOf(p) : p.thumb); for (const [m, q] of [[1080, 0.72], [1080, 0.6], [900, 0.6]]) { jpg = await toJpeg(src, m, q); if (jpg.size <= 600000) break; } } catch (e) { jpg = null; }
+        for (let t = 0; jpg && t < 3 && !ok; t++) { ok = await r2Put(relPath, jpg); if (!ok) await new Promise(r => setTimeout(r, 800 * (t + 1))); }
+      }
+      if (ok && p === sorted[0]) {
+        try {
+          if (!(await r2Exists(R2_PUB + tPath))) {
+            const src = jpg || p.full || (W.fullBlobOf ? await W.fullBlobOf(p) : p.thumb);
+            const tb = src ? await jpegCover(src) : null;
+            if (tb && tb.size >= 80 && tb.size <= 120000) await r2Put(tPath, tb);
+          }
+        } catch (e) { console.warn('thumb skipped', p.id, e); }
+      }
       if (!ok) failed.add(p.id);
       say(`กำลังอัปโหลดรูปใหม่ ${++done}/${todo}...`);
     });
   }
   if (todo) say(`กำลังอัปโหลดรูปใหม่ 0/${todo}...`);
-  if (init.og && sorted[0]) jobs.push(async () => {
+  let r2OgName = '', r2OgUrl = '';
+  if (ogFresh && sorted[0]) jobs.push(async () => {
     try { const s0 = sorted[0]; const bmp = await createImageBitmap(s0.full || (!s0.url && W.fullBlobOf ? await W.fullBlobOf(s0) : null) || (s0.url ? await (await fetch(s0.url)).blob() : s0.thumb)); const c = document.createElement('canvas'); c.width = 1200; c.height = 630;
       const sc = Math.max(1200 / bmp.width, 630 / bmp.height), w = bmp.width * sc, h = bmp.height * sc; c.getContext('2d').drawImage(bmp, (1200 - w) / 2, (630 - h) / 2, w, h);
       const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
-      const r = await fetch(`${SB_URL}/storage/v1/object/upload/sign/room-photos/${init.og.path}?token=${encodeURIComponent(init.og.token)}`, { method: 'PUT', headers: { ...SB_H, 'Content-Type': 'image/jpeg', 'x-upsert': 'true' }, body: jpg });
-      if (!r.ok) init.og = null;
-    } catch (e) { init.og = null; console.warn('og image skipped', e); }
+      const name = `og-${r2V}.jpg`, rel = `${r2Id}/${name}`;
+      if (await r2Put(rel, jpg)) { r2OgName = name; r2OgUrl = R2_PUB + rel; }
+    } catch (e) { console.warn('og image skipped', e); }
   });
   let qi = 0; await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, async () => { while (qi < jobs.length) await jobs[qi++](); }));
   try { const coverUrl = (images.find(x => x && x.url) || {}).url || ''; const coverPhoto = sorted[0]; if (coverUrl) await ensureCoverThumb(coverUrl, coverPhoto && (coverPhoto.full || coverPhoto.thumb)); } catch (e) { console.warn('cover thumb skipped', e); }
   const keep = sorted.map((p, i) => images[i] && !failed.has(p.id) ? i : -1).filter(i => i >= 0);
   if (sorted.length && !keep.length) throw new Error('อัปโหลดรูปไม่สำเร็จ');
   const secret = sh ? sh.secret : Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('');
-  const ogName = init.og ? init.og.name : (sh && sh.ogKey === coverKey ? sh.og : '');
+  const ogName = r2OgName || (sh && sh.ogKey === coverKey ? sh.og : '');
   say('กำลังบันทึกลิงก์...');
   const liveKeys = new Set(sorted.map(photoKey));
   let commitImages = keep.map(i => images[i]);
@@ -408,7 +435,7 @@ async function cloudLink(u, o, withPhotos) {
     if (decision.action === 'clear') wantClear = true;
   }
   const gone = (psOk && !reusedPublished) ? goneList().map(x => x.k).filter(k => !liveKeys.has(k)).slice(-200) : [];
-  const j = await call({ action: 'commit', id: init.id, data: o, images: commitImages, secret, v: init.v, og: reusedPublished ? (sh.og || '') : ogName, ...(gone.length ? { gone } : {}) });
+  const j = await call({ action: 'commit', id: init.id, data: o, images: commitImages, secret, v: init.v, og: reusedPublished ? (sh.og || '') : ogName, ...(!reusedPublished && r2OgUrl ? { ogUrl: r2OgUrl } : {}), ...(gone.length ? { gone } : {}) });
   if (wantClear) clearShareCleared(u.id);
   if (failed.size) shareNote = `อัปโหลดรูปไม่สำเร็จ ${failed.size} รูป ระบบจะลองใหม่ครั้งถัดไป`;
   const keptSorted = keep.map(i => sorted[i]), keptSent = keep.map(i => sent[i]);

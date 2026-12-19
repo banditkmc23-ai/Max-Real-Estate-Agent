@@ -7,6 +7,9 @@
   var PHOTO_DEL_ABS = 20;
   var PHOTO_DEL_PCT = 0.10;
   var PUB_MARK = '/storage/v1/object/public/room-photos/';
+  var R2_ORIGIN = 'https://max-agent-photos.max-agent-kmc.workers.dev';
+  var R2_PUB = R2_ORIGIN + '/r/';
+  var R2_PRIV = R2_ORIGIN + '/u/';
   var BULK_WINDOW_MS = 120000;
   var BURST_MS = 1500;
   var STALE_PULL_MS = 10 * 60 * 1000;
@@ -14,7 +17,10 @@
   var PHOTO_BACKOFF = [15000, 60000, 180000];
 
   function isPublicRoomPhoto(url) {
-    return typeof url === 'string' && url.indexOf(PUB_MARK) !== -1;
+    return typeof url === 'string' && (url.indexOf(PUB_MARK) !== -1 || url.indexOf(R2_PUB) === 0);
+  }
+  function isR2Photo(url) {
+    return typeof url === 'string' && (url.indexOf(R2_PUB) === 0 || url.indexOf(R2_PRIV) === 0);
   }
 
   /* Max photo tombstones in one sync: 20, or 10% of the library, whichever is smaller. */
@@ -263,7 +269,7 @@
     var seen = {};
     function add(url) {
       if (!url || seen[url]) return;
-      if (url.indexOf(PUB_MARK) === -1) return;
+      if (!isPublicRoomPhoto(url)) return;
       if (url.slice(-file.length) !== file) return;
       seen[url] = true;
       out.push(url);
@@ -277,7 +283,7 @@
       add(base + '/' + id + '/' + file);
     });
     (opts.knownUrls || []).forEach(function (u) {
-      if (typeof u !== 'string' || u.indexOf(PUB_MARK) === -1) return;
+      if (!isPublicRoomPhoto(u)) return;
       var slash = u.lastIndexOf('/');
       if (slash < 0) return;
       add(u.slice(0, slash) + '/' + file);
@@ -382,6 +388,10 @@
     PHOTO_DEL_ABS: PHOTO_DEL_ABS,
     PHOTO_DEL_PCT: PHOTO_DEL_PCT,
     PUB_MARK: PUB_MARK,
+    R2_ORIGIN: R2_ORIGIN,
+    R2_PUB: R2_PUB,
+    R2_PRIV: R2_PRIV,
+    isR2Photo: isR2Photo,
     BULK_WINDOW_MS: BULK_WINDOW_MS,
     BURST_MS: BURST_MS,
     STALE_PULL_MS: STALE_PULL_MS,

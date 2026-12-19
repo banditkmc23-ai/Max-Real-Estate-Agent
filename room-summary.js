@@ -6,6 +6,9 @@
 (function (root) {
   'use strict';
   var PUB = 'https://ekpavjlebbclapjdupwf.supabase.co/storage/v1/object/public/room-photos/';
+  var R2_PUB = 'https://max-agent-photos.max-agent-kmc.workers.dev/r/';
+  var R2_PRIV = 'https://max-agent-photos.max-agent-kmc.workers.dev/u/';
+  var PUBS = [PUB, R2_PUB];
   var FILE = /^([A-Za-z0-9]{4,12})\/([A-Za-z0-9_-]{1,80})\.(jpe?g|png|webp)$/i;
   var SUMMARY_KEYS = ['project', 'room', 'floor', 'building', 'station', 'stationDist', 'rent', 'size', 'type', 'bath', 'view', 'status', 'salePrice', 'sourceUrl', 'owner', 'ownerPhone', 'ownerLine', 'start', 'end', 'notes', 'fav', 'createdAt', 'lastPosted', 'postCount'];
   var SUMMARY_SET = {};
@@ -178,16 +181,18 @@
 
   function coverFromUrl(url) {
     var base = String(url || '').split('?')[0];
-    if (base.indexOf(PUB) !== 0) return null;
-    var m = FILE.exec(base.slice(PUB.length));
+    var host = '';
+    for (var i = 0; i < PUBS.length; i++) { if (base.indexOf(PUBS[i]) === 0) { host = PUBS[i]; break; } }
+    if (!host) return null;
+    var m = FILE.exec(base.slice(host.length));
     if (!m) return null;
     var stem = m[2], ext = m[3];
     var already = /-t$/i.test(stem) && /^jpe?g$/i.test(ext);
     if (already) {
-      var orig = PUB + m[1] + '/' + stem.replace(/-t$/i, '') + '.jpg';
+      var orig = host + m[1] + '/' + stem.replace(/-t$/i, '') + '.jpg';
       return { thumb: base, full: orig === base ? base : orig };
     }
-    return { thumb: PUB + m[1] + '/' + stem + '-t.jpg', full: base };
+    return { thumb: host + m[1] + '/' + stem + '-t.jpg', full: base };
   }
 
   function coverSpec(row) {
@@ -195,8 +200,14 @@
     var n = Number(row.photo_n != null ? row.photo_n : row.n);
     if (!isFinite(n) || n < 0) n = 0;
     n = Math.round(n);
-    var pub = coverFromUrl(row.cover_url || row.coverUrl || '');
+    var rawUrl = String(row.cover_url || row.coverUrl || '').split('?')[0];
+    var pub = coverFromUrl(rawUrl);
     if (pub) return { unitId: String(row.id), thumb: pub.thumb, full: pub.full, n: n, privateId: '' };
+    if (rawUrl.indexOf(R2_PRIV) === 0 && /\.(jpe?g|png|webp)$/i.test(rawUrl)) {
+      var tszR2 = Number(row.cover_tsz != null ? row.cover_tsz : row.coverTsz);
+      var r2Thumb = (tszR2 > 0 && /\.jpg$/i.test(rawUrl) && !/_t\.jpg$/i.test(rawUrl)) ? rawUrl.replace(/\.jpg$/i, '_t.jpg') : rawUrl;
+      return { unitId: String(row.id), thumb: r2Thumb, full: rawUrl, n: n, privateId: '' };
+    }
     if (row.cover_id || row.coverId) {
       var tsz = Number(row.cover_tsz != null ? row.cover_tsz : row.coverTsz);
       return { unitId: String(row.id), thumb: '', full: '', n: n, privateId: String(row.cover_id || row.coverId), preferFull: !(tsz > 0) };
@@ -240,6 +251,7 @@
 
   var api = {
     PUB: PUB,
+    R2_PUB: R2_PUB,
     SUMMARY_KEYS: SUMMARY_KEYS,
     hashStr: hashStr,
     toUnit: toUnit,

@@ -18,6 +18,9 @@ const tfetch = (url, opt = {}) => { const ac = new AbortController(), ms = /\/st
 const sb = supabase.createClient(FX.sb.url, FX.sb.h.apikey, { global: { fetch: tfetch }, auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit', storageKey: 'max_auth' } });
 FX.sbc = sb;
 const BUCKET = 'user-photos';
+const R2_ORIGIN = (W.MAX_PHOTO_SAFETY && W.MAX_PHOTO_SAFETY.R2_ORIGIN) || 'https://max-agent-photos.max-agent-kmc.workers.dev';
+const R2_PUB = R2_ORIGIN + '/r/';
+const R2_PRIV = R2_ORIGIN + '/u/';
 
 /* ---------- what syncs ---------- */
 const ADP = [
@@ -124,6 +127,23 @@ const pmeta = p => ({ unitId: p.unitId, ts: p.ts ?? null, order: p.order ?? null
 const path = (id, t) => `${user.id}/${encodeURIComponent(id)}${t ? '_t' : ''}.jpg`;
 const ctype = b => /^image\/(jpeg|png|webp)$/.test(b && b.type) ? b.type : 'image/jpeg';
 async function download(pth) { const { data, error } = await sb.storage.from(BUCKET).download(pth); if (error) throw error; return data; }
+const r2Key = (id, t) => `u/${user.id}/${String(id).replace(/[^A-Za-z0-9._-]/g, '-')}${t ? '_t' : ''}.jpg`;
+const r2Url = (id, t) => `${R2_ORIGIN}/${r2Key(id, t)}`;
+async function r2Token() { const { data } = await sb.auth.getSession(); return (data && data.session && data.session.access_token) || ''; }
+async function r2Put(key, blob) {
+  const tok = await r2Token(); if (!tok) throw new Error('กรุณาเข้าสู่ระบบ');
+  const r = await tfetch(`${R2_ORIGIN}/${key}`, { method: 'PUT', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': ctype(blob) }, body: blob });
+  if (!r.ok) { const e = new Error('r2 upload ' + r.status); e.status = r.status; throw e; }
+  return `${R2_ORIGIN}/${key}`;
+}
+async function r2Del(key) {
+  try { const tok = await r2Token(); if (!tok) return; await tfetch(`${R2_ORIGIN}/${key}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + tok } }); } catch (e) {}
+}
+async function r2Download(url) {
+  const r = await tfetch(url, { mode: 'cors', credentials: 'omit' });
+  if (!r.ok) { const e = new Error('r2 download ' + r.status); e.status = r.status; throw e; }
+  return await r.blob();
+}
 
 /* ---------- local change detection ---------- */
 const now = () => Date.now();
@@ -253,20 +273,20 @@ async function uploadPhoto(id) {
   const p = await idb(pstore('readonly').get(id)); if (!p) return null;
   const m = pmeta(p), sig = m.fsz + '/' + m.tsz;
   if (st.up[id] !== sig) {
-    const opt = b => ({ upsert: true, contentType: ctype(b), cacheControl: '3600' });
-    if (p.full) { const { error } = await sb.storage.from(BUCKET).upload(path(id), p.full, opt(p.full)); if (error) throw error; }
-    else if (st.up[id] && !st.up[id].startsWith('0/')) { try { await sb.storage.from(BUCKET).remove([path(id)]); } catch (e) {} }
-    if (p.thumb) { const { error } = await sb.storage.from(BUCKET).upload(path(id, 1), p.thumb, opt(p.thumb)); if (error) throw error; }
+    let fullUrl = '', thumbUrl = '';
+    if (p.full) fullUrl = await r2Put(r2Key(id), p.full);
+    else if (st.up[id] && !st.up[id].startsWith('0/')) { await r2Del(r2Key(id)); try { await sb.storage.from(BUCKET).remove([path(id)]); } catch (e) {} }
+    if (p.thumb) thumbUrl = await r2Put(r2Key(id, 1), p.thumb);
+    if (!m.url && (fullUrl || thumbUrl)) m.url = fullUrl || thumbUrl;
     st.up[id] = sig; saveSt();
   }
   return m;
 }
-/* Same bucket, path, content type, and upsert as uploadPhoto. Used by กู้รูป. */
+/* Same R2 path and content type as uploadPhoto. Used by กู้รูป. */
 async function uploadBlob(id, blob, thumb) {
   if (!user) throw new Error('กรุณาเข้าสู่ระบบ');
-  const opt = b => ({ upsert: true, contentType: ctype(b), cacheControl: '3600' });
-  if (blob) { const { error } = await sb.storage.from(BUCKET).upload(path(id), blob, opt(blob)); if (error) throw error; }
-  if (thumb) { const { error } = await sb.storage.from(BUCKET).upload(path(id, 1), thumb, opt(thumb)); if (error) throw error; }
+  if (blob) await r2Put(r2Key(id), blob);
+  if (thumb) await r2Put(r2Key(id, 1), thumb);
   return true;
 }
 /* Explicit restore: remember a live row and push it through sync_push. Never a tombstone. */
@@ -370,6 +390,7 @@ async function push() {
         }
         if (d.del) {
           if (!d.explicit || !allowDel.has(k)) { console.warn('sync: dropped photo tombstone without an explicit user delete', id); delete st.dirty[k]; continue; }
+          await r2Del(r2Key(id)); await r2Del(r2Key(id, 1));
           try { await sb.storage.from(BUCKET).remove([path(id), path(id, 1)]); } catch (e) {}
           delete st.up[id]; row = { kind: 'photo', id, rev: d.rev, deleted: true };
         }
@@ -558,7 +579,7 @@ async function applyRows(rows, force) {
 function publicPhotoUrl(url) {
   const S = photoSafety();
   if (S && S.isPublicRoomPhoto(url)) return url;
-  return (typeof url === 'string' && url.includes('/storage/v1/object/public/room-photos/')) ? url : '';
+  return (typeof url === 'string' && (url.includes('/storage/v1/object/public/room-photos/') || url.startsWith(R2_PUB))) ? url : '';
 }
 function rememberPub(id, url) {
   const p = publicPhotoUrl(url);
@@ -656,8 +677,14 @@ async function applyPhotos(rows) {
           let thumb = null, privErr = null, found = pub;
           const needPriv = !!(m.tsz || m.fsz);
           if (needPriv && !found) {
-            if (m.tsz) { try { thumb = await download(path(r.id, 1)); } catch (e) { privErr = e; } }
-            if (!thumb && m.fsz) { try { thumb = await download(path(r.id)); privErr = null; } catch (e) { privErr = e; } }
+            if (typeof m.url === 'string' && m.url.startsWith(R2_PRIV)) {
+              const tUrl = (m.tsz && /\.jpg$/i.test(m.url) && !/_t\.jpg$/i.test(m.url)) ? m.url.replace(/\.jpg$/i, '_t.jpg') : '';
+              if (tUrl) { try { thumb = await r2Download(tUrl); } catch (e) { privErr = e; } }
+              if (!thumb) { try { thumb = await r2Download(m.url); privErr = null; } catch (e) { privErr = e; } }
+            } else {
+              if (m.tsz) { try { thumb = await download(path(r.id, 1)); } catch (e) { privErr = e; } }
+              if (!thumb && m.fsz) { try { thumb = await download(path(r.id)); privErr = null; } catch (e) { privErr = e; } }
+            }
             const missingNow = !thumb && privErr && photoSafety() && photoSafety().isStorageMissing && photoSafety().isStorageMissing(privErr);
             if (missingNow) found = await findPublicRoomPhoto(r.id, m.unitId, [m.url, cur && cur.url]);
           }

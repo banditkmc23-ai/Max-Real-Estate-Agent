@@ -4,19 +4,23 @@
 (function (root) {
   'use strict';
   var HOST = 'https://ekpavjlebbclapjdupwf.supabase.co/storage/v1/object/public/room-photos/';
+  var R2_HOST = 'https://max-agent-photos.max-agent-kmc.workers.dev/r/';
+  var HOSTS = [HOST, R2_HOST];
   var FILE = /^([A-Za-z0-9]{4,12})\/([A-Za-z0-9_-]{1,80})\.(jpe?g|png|webp)$/i;
 
   function parseCover(cover) {
     var base = String(cover || '').split('?')[0];
-    if (base.indexOf(HOST) !== 0) return null;
-    var m = FILE.exec(base.slice(HOST.length));
+    var host = '';
+    for (var i = 0; i < HOSTS.length; i++) { if (base.indexOf(HOSTS[i]) === 0) { host = HOSTS[i]; break; } }
+    if (!host) return null;
+    var m = FILE.exec(base.slice(host.length));
     if (!m) return null;
     var id = m[1], stem = m[2], ext = m[3];
     var file = stem + '.' + ext;
     var already = /-t$/i.test(stem) && /^jpe?g$/i.test(ext);
-    var thumb = already ? base : (HOST + id + '/' + stem + '-t.jpg');
+    var thumb = already ? base : (host + id + '/' + stem + '-t.jpg');
     if (thumb === base && !already) return null;
-    return { id: id, file: file, full: base, thumb: thumb, already: already };
+    return { id: id, file: file, full: base, thumb: thumb, already: already, isR2: host === R2_HOST };
   }
 
   function thumbUrl(cover) {
@@ -44,6 +48,7 @@
 
   var api = {
     HOST: HOST,
+    R2_HOST: R2_HOST,
     parseCover: parseCover,
     thumbUrl: thumbUrl,
     safeThumbPath: safeThumbPath,
