@@ -2,6 +2,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const ORIGINS = ["https://banditkmc23-ai.github.io", "http://localhost:8799"];
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const PUB = Deno.env.get("SUPABASE_URL") + "/storage/v1/object/public/room-photos/";
+const R2_PUB = "https://max-agent-photos.max-agent-kmc.workers.dev/r/";
+const isPubUrl = (u: string) => u.startsWith(PUB) || u.startsWith(R2_PUB);
 const MAX_IMG = 2 * 1024 * 1024, MAX_N = 40, MAX_BODY = 30 * 1024 * 1024;
 const buckets = new Map<string, Map<string, number[]>>();
 function limited(ip: string, max = 120, kind = "w", win = 3600_000) { const hits = buckets.get(kind) || new Map<string, number[]>(); buckets.set(kind, hits); const now = Date.now(); const a = (hits.get(ip) || []).filter(t => now - t < win); a.push(now); hits.set(ip, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > win) hits.delete(k); return a.length > max; }
@@ -111,7 +113,7 @@ function catalogRooms(input) {
   const list = Array.isArray(input) ? input : [];
   return list.filter((r) => r && ROOMRE.test(String(r.id))).map((r) => ({
     id: String(r.id), p: str(r.p, 120), b: str(r.b, 80), t: str(r.t, 40), sz: num(r.sz), bt: str(r.bt, 10), f: str(r.f, 20), vw: str(r.vw, 40), rent: num(r.rent), sale: num(r.sale) || 0,
-    cover: typeof r.cover === "string" && r.cover.startsWith(PUB) && r.cover.length < 300 ? r.cover : ""
+    cover: typeof r.cover === "string" && (r.cover.startsWith(PUB) || r.cover.startsWith("https://max-agent-photos.max-agent-kmc.workers.dev/r/")) && r.cover.length < 300 ? r.cover : ""
   }));
 }
 function dropMissing(rooms, ids) {
@@ -275,6 +277,7 @@ Deno.serve(async req => {
     let id = rid();
     if (body.id) { if (!/^[A-Za-z0-9]{6}$/.test(String(body.id)) || !(await canEdit(String(body.id), body.secret))) return J(req, { error: "not allowed" }, 403); id = String(body.id); }
     const v = Date.now().toString(36);
+    if (body.storage === "r2") return J(req, { id, uploads: [], og: null, v, storage: "r2" });
     // stable per-photo files: <id>/p-<photoKey>.jpg — uploaded once, reused by every later share
     if (Array.isArray(body.keys)) {
       const keys = body.keys.slice(0, MAX_N).map((k: unknown) => String(k)).filter((k: string) => /^[A-Za-z0-9_-]{1,60}$/.test(k));
@@ -313,7 +316,8 @@ Deno.serve(async req => {
   if (body && body.action === "commit") {
     const id = String(body.id || ""); if (!/^[A-Za-z0-9]{6}$/.test(id)) return J(req, { error: "bad id" }, 400);
     const list: unknown[] = Array.isArray(body.images) ? body.images.slice(0, MAX_N) : [];
-    const PUBRE2 = new RegExp("^" + PUB.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[A-Za-z0-9]{4,12}/[A-Za-z0-9_-]{1,80}\\.(jpg|png|webp)$");
+    const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\    const PUBRE2 = new RegExp("^" + PUB.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[A-Za-z0-9]{4,12}/[A-Za-z0-9_-]{1,80}\\.(jpg|png|webp)$");");
+    const PUBRE2 = new RegExp("^(?:" + escRe(PUB) + "|" + escRe(R2_PUB) + ")[A-Za-z0-9]{4,12}/[A-Za-z0-9_-]{1,80}\\.(jpg|png|webp)$");
     const { data: existing } = await sb.from("shared_rooms").select("id").eq("id", id).maybeSingle();
     const isUpdate = !!existing;
     if (isUpdate && !(await canEdit(id, body.secret))) return J(req, { error: "not allowed" }, 403);
@@ -337,7 +341,9 @@ Deno.serve(async req => {
       const del = body.gone.slice(0, 200).map((k: unknown) => String(k)).filter((k: string) => /^[A-Za-z0-9_-]{1,60}$/.test(k)).map((k: string) => `p-${k}.jpg`).filter((n: string) => has2(n) && !live.has(n) && !urls.some(u => u.endsWith("/" + n)));
       if (del.length) { const { error: e2 } = await sb.storage.from("room-photos").remove(del.map((n: string) => `${id}/${n}`)); if (!e2) pruned = del.length; }
     }
-    const page = await writeOgPage(id, cd, ogName ? PUB + id + "/" + ogName : (urls[0] || ""), v);
+    const r2OgRe = new RegExp("^" + escRe(R2_PUB) + id + "/og-[a-z0-9]{4,12}\\.jpg$");
+    const ogImg = (typeof body.ogUrl === "string" && r2OgRe.test(body.ogUrl)) ? body.ogUrl : (ogName ? PUB + id + "/" + ogName : (urls[0] || ""));
+    const page = await writeOgPage(id, cd, ogImg, v);
     return J(req, { id, imgs: urls, page, og: ogName, updated: isUpdate, pruned, ...(page ? {} : { pageErr: lastGh }) });
   }
   return J(req, { error: "unknown action" }, 400);

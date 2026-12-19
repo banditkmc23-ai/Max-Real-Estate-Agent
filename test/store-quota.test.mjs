@@ -5,7 +5,7 @@ const read = f => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
 
 test('store.js loads before the app script and sync.js, and is in the offline shell', () => {
   const html = read('index.html');
-  const iStore = html.indexOf('<script src="store.js'), iMain = html.indexOf('// ============= DATA LAYER'), iSync = html.indexOf('<script src="sync.js?v=56"');
+  const iStore = html.indexOf('<script src="store.js'), iMain = html.indexOf('// ============= DATA LAYER'), iSync = html.indexOf('<script src="sync.js?v=57"');
   assert.ok(iStore > 0 && iStore < iMain && iMain < iSync);
   assert.match(read('sw.js'), /'store\.js'/);
 });
