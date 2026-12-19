@@ -316,7 +316,7 @@ Deno.serve(async req => {
   if (body && body.action === "commit") {
     const id = String(body.id || ""); if (!/^[A-Za-z0-9]{6}$/.test(id)) return J(req, { error: "bad id" }, 400);
     const list: unknown[] = Array.isArray(body.images) ? body.images.slice(0, MAX_N) : [];
-    const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\    const PUBRE2 = new RegExp("^" + PUB.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[A-Za-z0-9]{4,12}/[A-Za-z0-9_-]{1,80}\\.(jpg|png|webp)$");");
+    const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const PUBRE2 = new RegExp("^(?:" + escRe(PUB) + "|" + escRe(R2_PUB) + ")[A-Za-z0-9]{4,12}/[A-Za-z0-9_-]{1,80}\\.(jpg|png|webp)$");
     const { data: existing } = await sb.from("shared_rooms").select("id").eq("id", id).maybeSingle();
     const isUpdate = !!existing;
