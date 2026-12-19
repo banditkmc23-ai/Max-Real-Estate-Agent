@@ -3,8 +3,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://ekpavjlebbclapjdupwf.supabase.co https://max-agent-photos.max-agent-kmc.workers.dev https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://ekpavjlebbclapjdupwf.supabase.co https://max-agent-photos.max-agent-kmc.workers.dev; frame-src https://www.google.com https://maps.google.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><meta name="theme-color" content="#c2552d">
-<link rel="preconnect" href="https://ekpavjlebbclapjdupwf.supabase.co">
-<link rel="preconnect" href="https://ekpavjlebbclapjdupwf.supabase.co" crossorigin>
+<link rel="preconnect" href="https://max-agent-photos.max-agent-kmc.workers.dev">
+<link rel="preconnect" href="https://max-agent-photos.max-agent-kmc.workers.dev" crossorigin>
 <title>ห้องว่างพร้อมเข้าอยู่ — MAX Agent</title>
 <link rel="icon" type="image/png" href="apple-touch-icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -35,10 +35,10 @@
 .em{text-align:center;color:#78716c;padding:40px 10px;font-size:14px}.ft{text-align:center;font-size:11px;color:#a8a29e;margin-top:24px}
 </style></head><body><div class="w" id="app"><p class="em">กำลังโหลด...</p></div>
 <div id="map"></div><div class="mtop" id="mtop"><div id="mtx"></div></div><div class="sheet" id="sheet"></div><button class="fab" id="fab" style="display:none"></button>
-<script>window.MAXGEO_KEY='sb_publishable_XJ1PWYWqWWN571OTaGpjRg_0owD5pyW';</script><script src="catalog-covers.js?v=2"></script><script src="geo.js?v=2"></script>
+<script src="catalog-covers.js?v=2"></script><script src="geo.js?v=3"></script>
 <script>
 (function(){
-  const SB_URL = 'https://ekpavjlebbclapjdupwf.supabase.co', SB_KEY = window.MAXGEO_KEY, G=window.MAXGEO;
+  const API_URL = 'https://max-agent-photos.max-agent-kmc.workers.dev', G=window.MAXGEO;
   const {esc,fmt,card,t}=G;
   const nrm=n=>t(n+' ห้อง',n+(n==1?' room':' rooms'));
   const zd=k=>k===OTHER?t('อื่นๆ','Other'):G.stn(k).n;
@@ -83,7 +83,7 @@
   function countOf(rid){const room=(D&&D.rooms||[]).find(r=>r.id===rid);const C=window.MAX_COVERS;const n=C&&C.photoCount?C.photoCount(room):(room&&typeof room.n==='number'?room.n:null);if(n!=null)return n;return typeof CNT[rid]==='number'?CNT[rid]:null}
   function paintCounts(){document.querySelectorAll('a.xc').forEach(a=>{const n=countOf(ridOf(a));const xp=a.querySelector('.xp');if(n&&xp&&!a.querySelector('.xn'))xp.insertAdjacentHTML('beforeend','<span class="xn">'+n+t(' รูป',n==1?' photo':' photos')+'</span>')})}
   const COUNT_AT_ONCE=2;const countQ=[];const countPend=new Set();let countBusy=0,countsArmed=false,countIO=null;
-  function pumpCounts(){while(countBusy<COUNT_AT_ONCE&&countQ.length){const x=countQ.shift();countBusy++;fetch(SB_URL+'/functions/v1/share-room?id='+encodeURIComponent(x),{headers:{apikey:SB_KEY,Authorization:'Bearer '+SB_KEY}}).then(r=>r.json()).then(j=>{CNT[x]=(j.data&&j.data.imgs||[]).length}).catch(()=>{CNT[x]=0}).then(()=>{countBusy--;try{sessionStorage.setItem('max_cnt_'+id,JSON.stringify(CNT))}catch(e){}paintCounts();pumpCounts()})}}
+  function pumpCounts(){while(countBusy<COUNT_AT_ONCE&&countQ.length){const x=countQ.shift();countBusy++;fetch(API_URL+'/api/share-room?id='+encodeURIComponent(x)).then(r=>r.json()).then(j=>{CNT[x]=(j.data&&j.data.imgs||[]).length}).catch(()=>{CNT[x]=0}).then(()=>{countBusy--;try{sessionStorage.setItem('max_cnt_'+id,JSON.stringify(CNT))}catch(e){}paintCounts();pumpCounts()})}}
   function enqueueCount(rid){if(!rid||typeof CNT[rid]==='number'||countPend.has(rid))return;const room=(D.rooms||[]).find(r=>r.id===rid);if(window.MAX_COVERS&&!MAX_COVERS.needsCountFetch(room))return;countPend.add(rid);countQ.push(rid);pumpCounts()}
   function watchCounts(){if(!countsArmed||!D)return;document.querySelectorAll('a.xc').forEach(a=>{if(a.dataset.countWatch)return;const rid=ridOf(a);const room=(D.rooms||[]).find(r=>r.id===rid);if(!rid||(window.MAX_COVERS&&!MAX_COVERS.needsCountFetch(room)))return;a.dataset.countWatch='1';if(typeof IntersectionObserver!=='function'){enqueueCount(rid);return}if(!countIO)countIO=new IntersectionObserver(es=>{es.forEach(en=>{if(!en.isIntersecting)return;countIO.unobserve(en.target);enqueueCount(ridOf(en.target))})},{root:null,rootMargin:'200px'});countIO.observe(a)})}
   function armCountFallback(){if(countsArmed)return;const missing=(D.rooms||[]).some(r=>!window.MAX_COVERS||MAX_COVERS.needsCountFetch(r));if(!missing)return;countsArmed=true;watchCounts()}
@@ -112,7 +112,7 @@
   G.onLang(()=>{if(!D)return;setTitle();app.innerHTML='';render();if(view==='map')showMap()});
   app.innerHTML='<p class="em">'+t('กำลังโหลด...','Loading...')+'</p>';
   fab.onclick=()=>view==='map'?hideMap():showMap();
-  Promise.all([fetch(SB_URL+'/functions/v1/share-room?cat='+id,{headers:{apikey:SB_KEY,Authorization:'Bearer '+SB_KEY}}).then(r=>r.ok?r.json():Promise.reject(r.status)),G.coords()])
+  Promise.all([fetch(API_URL+'/api/share-room?cat='+encodeURIComponent(id)).then(r=>r.ok?r.json():Promise.reject(r.status)),G.coords()])
    .then(([j])=>{D=j.data;D._u=j.updated_at;G.attach(D.rooms||[]);if(!(D.rooms||[]).some(r=>r.rent>0))mode='sale';setTitle();render();if(location.hash==='#map')showMap();armCountFallback()})
    .catch(()=>{app.innerHTML='<p class="em">'+t('ไม่พบหน้านี้ หรือลิงก์ไม่ถูกต้อง','Page not found, or the link is invalid')+'</p>'});
 })();

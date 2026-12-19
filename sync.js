@@ -6,7 +6,7 @@
    replaces a public room-photos url. Nothing runs until the user signs in. */
 (function () {
 'use strict';
-if (!window.supabase || !window.FX || !FX.sb) return;
+if (!window.MAX_CF || !window.FX || !FX.sb) return;
 const W = window, LS = localStorage;
 const rawSet = Storage.prototype.setItem, rawRemove = Storage.prototype.removeItem;
 const rawGet = k => { try { return LS.getItem(k); } catch (e) { return null; } };
@@ -15,7 +15,7 @@ const T = m => { try { FX.u.T(m); } catch (e) {} };
 const tfetch = (url, opt = {}) => { const ac = new AbortController(), ms = /\/storage\/v1\/object\//.test(String(url)) ? 90000 : 30000; const t = setTimeout(() => ac.abort(), ms);
   if (opt.signal) opt.signal.addEventListener('abort', () => ac.abort());
   return fetch(url, { ...opt, signal: ac.signal }).finally(() => clearTimeout(t)); };
-const sb = supabase.createClient(FX.sb.url, FX.sb.h.apikey, { global: { fetch: tfetch }, auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit', storageKey: 'max_auth' } });
+const sb = MAX_CF.createClient({ origin: 'https://max-agent-photos.max-agent-kmc.workers.dev', fetch: tfetch });
 FX.sbc = sb;
 const BUCKET = 'user-photos';
 const R2_ORIGIN = (W.MAX_PHOTO_SAFETY && W.MAX_PHOTO_SAFETY.R2_ORIGIN) || 'https://max-agent-photos.max-agent-kmc.workers.dev';
@@ -126,7 +126,7 @@ const pstore = mode => P().transaction('photos', mode).objectStore('photos');
 const pmeta = p => ({ unitId: p.unitId, ts: p.ts ?? null, order: p.order ?? null, cover: !!p.cover, url: p.url || '', fsz: p.full ? p.full.size : (p.fsz || 0), tsz: p.thumb ? p.thumb.size : 0 });
 const path = (id, t) => `${user.id}/${encodeURIComponent(id)}${t ? '_t' : ''}.jpg`;
 const ctype = b => /^image\/(jpeg|png|webp)$/.test(b && b.type) ? b.type : 'image/jpeg';
-async function download(pth) { const { data, error } = await sb.storage.from(BUCKET).download(pth); if (error) throw error; return data; }
+async function download(pth) { return await r2Download(R2_PRIV + pth); }
 const r2Key = (id, t) => `u/${user.id}/${String(id).replace(/[^A-Za-z0-9._-]/g, '-')}${t ? '_t' : ''}.jpg`;
 const r2Url = (id, t) => `${R2_ORIGIN}/${r2Key(id, t)}`;
 async function r2Token() { const { data } = await sb.auth.getSession(); return (data && data.session && data.session.access_token) || ''; }
@@ -275,7 +275,7 @@ async function uploadPhoto(id) {
   if (st.up[id] !== sig) {
     let fullUrl = '', thumbUrl = '';
     if (p.full) fullUrl = await r2Put(r2Key(id), p.full);
-    else if (st.up[id] && !st.up[id].startsWith('0/')) { await r2Del(r2Key(id)); try { await sb.storage.from(BUCKET).remove([path(id)]); } catch (e) {} }
+    else if (st.up[id] && !st.up[id].startsWith('0/')) { await r2Del(r2Key(id)); }
     if (p.thumb) thumbUrl = await r2Put(r2Key(id, 1), p.thumb);
     if (!m.url && (fullUrl || thumbUrl)) m.url = fullUrl || thumbUrl;
     st.up[id] = sig; saveSt();
@@ -391,7 +391,6 @@ async function push() {
         if (d.del) {
           if (!d.explicit || !allowDel.has(k)) { console.warn('sync: dropped photo tombstone without an explicit user delete', id); delete st.dirty[k]; continue; }
           await r2Del(r2Key(id)); await r2Del(r2Key(id, 1));
-          try { await sb.storage.from(BUCKET).remove([path(id), path(id, 1)]); } catch (e) {}
           delete st.up[id]; row = { kind: 'photo', id, rev: d.rev, deleted: true };
         }
         else {
@@ -417,7 +416,7 @@ async function dropCloudDeleted(photoKeys) {
   for (let i = 0; i < live.length; i += 100) {
     const chunk = live.slice(i, i + 100), ids = chunk.map(k => k.slice(6));
     let data = null;
-    try { const res = await sb.from('user_docs').select('id,rev,deleted').eq('kind', 'photo').in('id', ids); if (res.error) throw res.error; data = res.data || []; }
+    try { const res = await sb.db.getDocsByIds('photo', ids); if (res.error) throw res.error; data = res.data || []; }
     catch (e) { console.warn('sync: could not check photo tombstones; holding these photo pushes', e); for (const k of chunk) { const ix = photoKeys.indexOf(k); if (ix >= 0) photoKeys.splice(ix, 1); } continue; }
     const gone = data.filter(r => r.deleted);
     for (const r of gone) {
@@ -437,7 +436,7 @@ async function sendDocs(docs) {
   let batch = [], size = 0;
   const flush = async () => {
     if (!batch.length) return; const b = batch; batch = []; size = 0;
-    const { data, error } = await sb.rpc('sync_push', { p_rows: b.map(x => x.row) }); if (error) throw error;
+    const { data, error } = await sb.db.push(b.map(x => x.row)); if (error) throw error;
     const rejected = new Set((data || []).map(r => r.r_kind + '|' + r.r_id));
     for (const x of b) {
       const d = st.dirty[x.k]; if (d && d.rev === x.row.rev) delete st.dirty[x.k];
@@ -453,7 +452,7 @@ async function sendDocs(docs) {
   await flush();
 }
 async function refetch(keys) {
-  for (const k of keys) { const [kind] = k.split('|', 1), id = k.slice(kind.length + 1); const { data } = await sb.from('user_docs').select('kind,id,data,rev,deleted,server_at').eq('kind', kind).eq('id', id).maybeSingle(); if (data) { try { await applyRows([data], true); } catch (e) { if (!e || !e.maxQuota) throw e; localFull = e; console.warn('sync: cloud row not written locally, storage full', k, e); } } }
+  for (const k of keys) { const [kind] = k.split('|', 1), id = k.slice(kind.length + 1); const { data } = await sb.db.getDoc(kind, id); if (data) { try { await applyRows([data], true); } catch (e) { if (!e || !e.maxQuota) throw e; localFull = e; console.warn('sync: cloud row not written locally, storage full', k, e); } } }
 }
 
 /* ---------- pull ---------- */
@@ -488,7 +487,7 @@ async function pull(opts = {}) {
   const t0 = Date.parse(String(c0).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/\+00$/, 'Z'));
   let since = isNaN(t0) ? '1970-01-01T00:00:00Z' : new Date(Math.max(0, t0 - 2 * 60000)).toISOString(), maxSeen = full ? since : st.cursor, got = 0, seen = 0;
   for (;;) {
-    const { data, error } = await sb.from('user_docs').select('kind,id,data,rev,deleted,server_at').gt('server_at', since).order('server_at', { ascending: true }).limit(400);
+    const { data, error } = await sb.db.pull(since, 400);
     if (error) throw error; if (!data.length) break;
     got += await applyRows(data, !!opts.full); seen += data.length;
     since = data[data.length - 1].server_at; if (since > maxSeen) maxSeen = since;
@@ -588,8 +587,7 @@ function rememberPub(id, url) {
   st.pubUrl[String(id)] = p;
 }
 function roomPhotoBase() {
-  const root = (FX.sb && FX.sb.url) || '';
-  return String(root).replace(/\/$/, '') + '/storage/v1/object/public/room-photos';
+  return R2_ORIGIN + '/r';
 }
 function shareContext(unitId) {
   const units = J('staylow_units_v1', []);
@@ -633,7 +631,7 @@ async function lookupExistingPublic(id, unitId) {
   const probed = await findPublicRoomPhoto(id, unitId, []);
   if (probed) return probed;
   try {
-    const { data, error } = await sb.from('user_docs').select('data').eq('kind', 'photo').eq('id', id).maybeSingle();
+    const { data, error } = await sb.db.getDoc('photo', id);
     if (error) return null;
     const url = data && data.data && publicPhotoUrl(data.data.url);
     if (url) { rememberPub(id, url); return url; }
@@ -890,39 +888,23 @@ function applySummaries(rows) {
 }
 async function signCovers(specs) {
   const RS = W.ROOM_SUMMARY;
-  if (!RS || !user || !specs.length || !sb.storage || !sb.storage.from) return;
-  const bucket = sb.storage.from(BUCKET);
-  if (!bucket.createSignedUrls) return;
-  const paths = [], owners = [];
+  if (!RS || !user || !specs.length) return;
   for (const spec of specs) {
-    const leaf = encodeURIComponent(spec.privateId);
-    const thumb = user.id + '/' + leaf + '_t.jpg';
-    const full = user.id + '/' + leaf + '.jpg';
-    paths.push(spec.preferFull ? full : thumb, spec.preferFull ? thumb : full);
-    owners.push(spec);
+    const thumb = r2Url(spec.privateId, spec.preferFull ? 0 : 1);
+    const full = r2Url(spec.privateId, spec.preferFull ? 1 : 0);
+    RS.rememberCover(spec.unitId, { thumb, full: full !== thumb ? full : '', n: spec.n, privateId: '' });
   }
-  try {
-    const { data, error } = await bucket.createSignedUrls(paths, 3600);
-    if (error || !data) return;
-    owners.forEach((spec, i) => {
-      const primary = data[i * 2] && data[i * 2].signedUrl;
-      const backup = data[i * 2 + 1] && data[i * 2 + 1].signedUrl;
-      const thumb = primary || backup || '';
-      const full = backup || primary || '';
-      if (thumb) RS.rememberCover(spec.unitId, { thumb, full: full && full !== thumb ? full : '', n: spec.n, privateId: '' });
-    });
-    queueAppRefresh(false);
-  } catch (e) { console.warn('room summary covers', e); }
+  queueAppRefresh(false);
 }
 async function fetchPreviewPage(from) {
   if (previewView) {
-    const q = await sb.from('unit_list_summary').select(PREVIEW_COLS).order('fav', { ascending: false }).order('created_at', { ascending: false, nullsFirst: false }).order('id', { ascending: true }).range(from, from + PREVIEW_PAGE - 1);
+    const q = await sb.db.unitListSummary(from, PREVIEW_PAGE);
     if (!q.error) return q.data || [];
     console.warn('room summary view', q.error.message || q.error);
     previewView = false;
     if (from) return [];
   }
-  const q = await sb.from('user_docs').select('id,rev,data').eq('kind', 'unit').eq('deleted', false).order('id', { ascending: true }).range(from, from + PREVIEW_PAGE - 1);
+  const q = await sb.db.listDocs('unit', { deleted: false, offset: from, limit: PREVIEW_PAGE });
   if (q.error) throw q.error;
   return q.data || [];
 }
@@ -932,7 +914,7 @@ async function upgradeSummaries() {
   let n = 0;
   for (let i = 0; i < ids.length; i += 80) {
     const slice = ids.slice(i, i + 80);
-    const { data, error } = await sb.from('user_docs').select('kind,id,data,rev,deleted,server_at').eq('kind', 'unit').in('id', slice);
+    const { data, error } = await sb.db.getDocsByIds('unit', slice);
     if (error) throw error;
     if (data && data.length) n += await applyRows(data, true);
     await yieldThread();
@@ -1152,25 +1134,28 @@ function body() {
       <p class="text-[10px] text-slate-400 mt-1">ซิงก์ล่าสุด ${st.last ? new Date(st.last).toLocaleString('th-TH') : '-'} · ดึงข้อมูลล่าสุด ${st.pulled ? new Date(st.pulled).toLocaleTimeString('th-TH') : '-'}${pend ? ` · รอส่ง ${pend} รายการ` : ''}</p></div>
       <p class="text-[11px] text-slate-500 mt-3 leading-relaxed">ซิงก์: ห้อง/ประกาศ (รวมสัญญา) · ลูกค้า · นัดหมาย · ค่าคอม · การตั้งค่า · รูปห้อง · รูปโปรไฟล์ — เก็บแบบส่วนตัว เห็นได้เฉพาะบัญชีนี้</p>
       ${st.unitHold ? `<button onclick="SYNC.confirmUnits()" class="${btn}">ยืนยันส่ง ${st.unitHold} ห้องที่ต่างจากคลาวด์</button>` : `<button onclick="SYNC.full()" class="${btn}">ซิงก์ตอนนี้ (ดึงข้อมูลทั้งหมด)</button>`}
-      <button onclick="SYNC.view('setpw')" class="${btn2}">เปลี่ยนรหัสผ่าน</button>
       <button onclick="SYNC.logout()" class="${btn2}">ออกจากระบบ (ข้อมูลในเครื่องยังอยู่)</button>`;
   }
-  const em = E(rawGet('max_sync_email') || '');
-  if (view === 'code') return `<p class="text-xs text-slate-600">ส่งอีเมลไปที่ <b>${em}</b> แล้ว · กรอกรหัสจากอีเมล <b>หรือ</b> กดค้างที่ปุ่ม/ลิงก์ในอีเมล → คัดลอกลิงก์ → วางที่นี่</p>
-      <label class="block text-xs text-slate-500 mt-3">รหัส / ลิงก์จากอีเมล<input id="syCode" inputmode="text" autocomplete="one-time-code" class="${inp}" placeholder="123456 หรือ https://...supabase.co/auth/v1/verify?..."></label>
-      <button onclick="SYNC.verify()" class="${btn}">ยืนยัน</button><button onclick="SYNC.view('login')" class="${btn2}">กลับ</button><p id="syMsg" class="text-xs text-rose-600 mt-2"></p>`;
-  return `<p class="text-xs text-slate-600 leading-relaxed">เข้าสู่ระบบเพื่อเก็บข้อมูลไว้บนคลาวด์แบบส่วนตัว ใช้ได้หลายเครื่อง และไม่หายถ้าเปลี่ยน/ทำโทรศัพท์หาย · ไม่ล็อกอินก็ใช้แอปได้ตามปกติ</p>
+  const em = E(rawGet('max_sync_email') || 'bandit.kmc23@gmail.com');
+  if (view === 'firstpw') return `<p class="text-xs text-slate-700 leading-relaxed font-medium">ตั้งรหัสผ่านใหม่สำหรับระบบคลาวด์ใหม่ (อย่างน้อย 8 ตัวอักษร)</p>
+      <p class="text-[11px] text-slate-500 mt-1">บัญชี: <b>${em}</b> · ตั้งครั้งเดียวแล้วใช้เข้าสู่ระบบได้ทุกเครื่อง</p>
+      <label class="block text-xs text-slate-500 mt-3">รหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)<input id="syFirstPw" type="password" autocomplete="new-password" class="${inp}"></label>
+      <label class="block text-xs text-slate-500 mt-2">ยืนยันรหัสผ่านอีกครั้ง<input id="syFirstPw2" type="password" autocomplete="new-password" class="${inp}"></label>
+      <button onclick="SYNC.setFirstPw()" class="${btn}">ตั้งรหัสผ่านและเข้าสู่ระบบ</button>
+      <button onclick="SYNC.view('login')" class="${btn2}">กลับ</button>
+      <p id="syMsg" class="text-xs text-rose-600 mt-2"></p>`;
+  return `<p class="text-xs text-slate-600 leading-relaxed">เข้าสู่ระบบคลาวด์ Cloudflare เพื่อซิงก์ข้อมูลส่วนตัวทุกเครื่อง · หากเข้าสู่ระบบครั้งแรกบนคลาวด์ใหม่ กดเข้าสู่ระบบแล้วตั้งรหัสผ่านได้เลย</p>
     <label class="block text-xs text-slate-500 mt-3">อีเมล<input id="syEmail" type="email" autocomplete="username" class="${inp}" value="${em}" placeholder="you@email.com"></label>
     <label class="block text-xs text-slate-500 mt-2">รหัสผ่าน (อย่างน้อย 8 ตัว)<input id="syPw" type="password" autocomplete="current-password" class="${inp}"></label>
     <button onclick="SYNC.login()" class="${btn}">เข้าสู่ระบบ</button>
-    <div class="grid grid-cols-2 gap-2"><button onclick="SYNC.signup()" class="${btn2}">สมัครบัญชีใหม่</button><button onclick="SYNC.sendCode()" class="${btn2}">ลืมรหัส / รับรหัสทางอีเมล</button></div>
+    <button onclick="SYNC.startFirstPw()" class="${btn2}">เข้าสู่ระบบครั้งแรก? ตั้งรหัสผ่านใหม่</button>
     <p id="syMsg" class="text-xs text-rose-600 mt-2"></p>`;
 }
 const $ = id => document.getElementById(id);
 const msg = (t, ok) => { const m = $('syMsg'); if (m) { m.className = 'text-xs mt-2 ' + (ok ? 'text-emerald-600' : 'text-rose-600'); m.textContent = t; } };
-const thErr = e => { const s = String(e && e.message || e); if (/Invalid login/i.test(s)) return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง'; if (/already registered/i.test(s)) return 'อีเมลนี้สมัครแล้ว ให้กด "เข้าสู่ระบบ"'; if (/rate limit|too many/i.test(s)) return 'ส่งอีเมลถี่เกินไป (ระบบอีเมลฟรีจำกัดชั่วโมงละ 2 ฉบับ) รอสักครู่'; if (/Password should/i.test(s)) return 'รหัสผ่านสั้นเกินไป (อย่างน้อย 8 ตัว)'; if (/expired|invalid/i.test(s)) return 'รหัส/ลิงก์ไม่ถูกต้องหรือหมดอายุ'; if (/fetch|network/i.test(s)) return 'เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ต'; return s; };
-const creds = () => { const email = ($('syEmail') && $('syEmail').value || '').trim().toLowerCase(), password = $('syPw') ? $('syPw').value : ''; if (email) rawSet.call(LS, 'max_sync_email', email); return { email, password }; };
-function open(v) { view = v || (user ? '' : 'login'); FX.open(FX.sheetHead('บัญชี & ซิงก์คลาวด์', 'สำรองอัตโนมัติ · ใช้ได้หลายเครื่อง') + '<div id="syncPanel"></div>'); render(); }
+const thErr = e => { const s = String(e && e.message || e); if (/invalid email or password|Invalid login/i.test(s)) return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง'; if (/already set|already registered/i.test(s)) return 'บัญชีนี้ตั้งรหัสผ่านแล้ว กรุณากด "เข้าสู่ระบบ"'; if (/registration closed/i.test(s)) return 'ไม่พบบัญชีนี้ในระบบ'; if (/at least 8|Password should/i.test(s)) return 'รหัสผ่านสั้นเกินไป (อย่างน้อย 8 ตัวอักษร)'; if (/fetch|network/i.test(s)) return 'เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ต'; return s; };
+const creds = () => { const email = ($('syEmail') && $('syEmail').value || rawGet('max_sync_email') || '').trim().toLowerCase(), password = $('syPw') ? $('syPw').value : ''; if (email) rawSet.call(LS, 'max_sync_email', email); return { email, password }; };
+function open(v) { view = v || (user ? '' : 'login'); FX.open(FX.sheetHead('บัญชี & ซิงก์คลาวด์', 'Cloudflare D1 + R2 · ซิงก์อัตโนมัติ') + '<div id="syncPanel"></div>'); render(); }
 W.SYNC = {
   open, view: v => { view = v; render(); }, now: () => sync(), full: () => { resetPhotoQueue(); sync({ full: true }); }, chip: () => { open(); if (user) schedule(400); },
   confirmUnits() { st.bulkUnitPushAt = now(); st.unitHold = 0; saveSt(); sync(); },
@@ -1180,19 +1165,53 @@ W.SYNC = {
   forgetUpload(id) { delete st.up[id]; saveSt(); },
   photoPath: id => user ? path(id) : '',
   status: () => status, state: () => st, client: sb, user: () => user,
-  async login() { const c = creds(); if (!c.email || !c.password) return msg('กรอกอีเมลและรหัสผ่าน'); msg('กำลังเข้าสู่ระบบ...', true); const { error } = await sb.auth.signInWithPassword(c); if (error) return msg(thErr(error)); T('เข้าสู่ระบบแล้ว · เริ่มซิงก์'); view = ''; render(); },
-  async signup() { const c = creds(); if (!c.email || c.password.length < 8) return msg('กรอกอีเมลและรหัสผ่านอย่างน้อย 8 ตัว'); msg('กำลังสมัคร...', true); const { data, error } = await sb.auth.signUp(c); if (error) return msg(thErr(error)); if (!data.session) return msg('สมัครแล้ว · ตรวจอีเมลเพื่อยืนยัน แล้วกลับมาเข้าสู่ระบบ', true); T('สมัครและเข้าสู่ระบบแล้ว'); view = ''; render(); },
-  async sendCode() { const c = creds(); if (!c.email) return msg('กรอกอีเมลก่อน'); msg('กำลังส่ง...', true); const { error } = await sb.auth.signInWithOtp({ email: c.email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } }); if (error) return msg(thErr(error)); view = 'code'; render(); },
-  async verify() {
-    const v = ($('syCode').value || '').trim(), email = rawGet('max_sync_email') || ''; let r;
-    if (/^\d{6,10}$/.test(v)) r = await sb.auth.verifyOtp({ email, token: v, type: 'email' });
-    else { let u; try { u = new URL(v); } catch (e) { return msg('รูปแบบไม่ถูกต้อง'); }
-      const h = new URLSearchParams(u.hash.slice(1));
-      if (h.get('access_token')) r = await sb.auth.setSession({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token') });
-      else { const tok = u.searchParams.get('token') || u.searchParams.get('token_hash'), type = u.searchParams.get('type') || 'magiclink'; if (!tok) return msg('ไม่พบรหัสในลิงก์'); r = await sb.auth.verifyOtp({ token_hash: tok, type }); } }
-    if (r.error) return msg(thErr(r.error)); T('เข้าสู่ระบบแล้ว'); view = ''; render();
+  async login() {
+    const c = creds();
+    if (!c.email) return msg('กรอกอีเมลก่อน');
+    msg('กำลังตรวจสอบ...', true);
+    const stInfo = await sb.auth.status(c.email);
+    if (stInfo && stInfo.needs_password) {
+      if (c.password && c.password.length >= 8) {
+        const { error } = await sb.auth.setPassword(c);
+        if (error) return msg(thErr(error));
+        T('ตั้งรหัสผ่านและเข้าสู่ระบบแล้ว · เริ่มซิงก์'); view = ''; render(); return;
+      }
+      view = 'firstpw'; render();
+      msg('ตั้งรหัสผ่านใหม่สำหรับระบบคลาวด์ใหม่ (อย่างน้อย 8 ตัวอักษร)', true);
+      return;
+    }
+    if (!c.password) return msg('กรอกรหัสผ่าน');
+    msg('กำลังเข้าสู่ระบบ...', true);
+    const { error } = await sb.auth.signInWithPassword(c);
+    if (error && error.code === 'password_not_set') {
+      view = 'firstpw'; render();
+      msg('ตั้งรหัสผ่านใหม่สำหรับระบบคลาวด์ใหม่ (อย่างน้อย 8 ตัวอักษร)', true);
+      return;
+    }
+    if (error) return msg(thErr(error));
+    T('เข้าสู่ระบบแล้ว · เริ่มซิงก์'); view = ''; render();
   },
-  async setPw() { const p = $('syPw2').value; if (p.length < 8) return T('รหัสผ่านอย่างน้อย 8 ตัว'); const { error } = await sb.auth.updateUser({ password: p }); if (error) return T(thErr(error)); T('ตั้งรหัสผ่านแล้ว'); view = ''; render(); },
+  async startFirstPw() {
+    const c = creds();
+    if (!c.email) return msg('กรอกอีเมลก่อน');
+    msg('กำลังตรวจสอบบัญชี...', true);
+    const stInfo = await sb.auth.status(c.email);
+    if (!stInfo || !stInfo.exists) return msg('ไม่พบบัญชีนี้ในระบบ');
+    if (!stInfo.needs_password) return msg('บัญชีนี้ตั้งรหัสผ่านแล้ว กรุณากรอกรหัสผ่านแล้วกดเข้าสู่ระบบ');
+    view = 'firstpw'; render();
+  },
+  async setFirstPw() {
+    const email = (rawGet('max_sync_email') || 'bandit.kmc23@gmail.com').trim().toLowerCase();
+    const p1 = $('syFirstPw') ? $('syFirstPw').value : '';
+    const p2 = $('syFirstPw2') ? $('syFirstPw2').value : '';
+    if (p1.length < 8) return msg('รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร');
+    if (p1 !== p2) return msg('รหัสผ่านทั้งสองช่องไม่ตรงกัน');
+    msg('กำลังตั้งรหัสผ่านและเข้าสู่ระบบ...', true);
+    const { error } = await sb.auth.setPassword({ email, password: p1 });
+    if (error) return msg(thErr(error));
+    T('ตั้งรหัสผ่านและเข้าสู่ระบบแล้ว · เริ่มซิงก์'); view = ''; render();
+  },
+  async signup() { return W.SYNC.startFirstPw(); },
   async logout() { if (!confirm('ออกจากระบบ? ข้อมูลในเครื่องยังอยู่ครบ แต่จะไม่ซิงก์จนกว่าจะเข้าสู่ระบบใหม่')) return; await sb.auth.signOut(); st = fresh(null); saveSt(); view = 'login'; render(); }
 };
 try { FX.addTool({ label: 'บัญชี & ซิงก์', icon: 'cloud', action: 'SYNC.open()' }); FX.injectTools && FX.injectTools(); } catch (e) {}

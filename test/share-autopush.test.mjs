@@ -186,10 +186,10 @@ function boot() {
       blob: async () => new Blob(['img']),
       headers: { get: () => 'image/jpeg' }
     });
-    if (u.includes('/functions/v1/share-room') && method === 'GET') {
+    if (u.includes('/api/share-room') && method === 'GET') {
       return json(200, { data: { imgs: [PUBP + 'pub/a.jpg'], hr: 0, r: '101', a: { ph: '0812345678', n: 'Max' } } });
     }
-    if (u.includes('/functions/v1/share-room') && method === 'POST') {
+    if (u.includes('/api/share-room') && method === 'POST') {
       const b = body || {};
       if (b.action === 'init') {
         const id = b.id || 'new';
@@ -219,7 +219,7 @@ function boot() {
   function ogUploads() { return calls.filter(c => c.method === 'PUT' && c.url.includes('/og-')); }
   function commits() { return calls.filter(c => c.method === 'POST' && c.body && c.body.action === 'commit'); }
   function inits() { return calls.filter(c => c.method === 'POST' && c.body && c.body.action === 'init'); }
-  function shareGets() { return calls.filter(c => c.method === 'GET' && c.url.includes('/functions/v1/share-room')); }
+  function shareGets() { return calls.filter(c => c.method === 'GET' && c.url.includes('/api/share-room')); }
   async function flush() {
     for (let i = 0; i < 6; i++) {
       clock.tick(0);

@@ -144,14 +144,14 @@ test('client source no longer infers photo deletes and pulls before the first pu
   assert.match(features, /shareDecision\(/);
   assert.match(features, /imgsKept/);
   const html = read('index.html');
-  assert.match(html, /const APP_VERSION = '9.59'/);
+  assert.match(html, /const APP_VERSION = '9.60'/);
   assert.match(html, /photo-safety\.js\?v=51/);
   assert.match(html, /UNIT_SHAPE\.normalizeUnits/);
   assert.doesNotMatch(html, /v9\.3(?!\d)/);
   assert.match(html, /function coverSrc/);
   assert.match(html, /function markPhotosUserDeleted/);
   assert.match(html, /SYNC\.notePhotoDeleted/);
-  assert.match(read('sw.js'), /const VERSION = 'v98'/);
+  assert.match(read('sw.js'), /const VERSION = 'v99'/);
   assert.match(read('sw.js'), /unit-shape\.js/);
   assert.match(sync, /canonicalJson/);
   assert.match(sync, /needsFullPullBeforePush/);
@@ -283,7 +283,7 @@ test('sync stays quiet in the header and still parses', () => {
   assert.match(sync, /id="syncProgressFill"/);
   const pull = sync.slice(sync.indexOf('async function pull'), sync.indexOf('function queuePhotos'));
   assert.match(pull, /await yieldThread\(\)/);
-  assert.match(pull, /gt\('server_at', since\)/);
+  assert.match(pull, /sb\.db\.pull\(since, 400\)/);
   const apply = sync.slice(sync.indexOf('async function applyRows'), sync.indexOf('function publicPhotoUrl'));
   assert.match(apply, /queueAppRefresh\(false\)/);
   assert.equal(apply.includes('reloadFromStorage()'), false);
