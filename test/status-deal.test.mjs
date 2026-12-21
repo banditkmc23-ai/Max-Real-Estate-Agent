@@ -28,7 +28,7 @@ test('status chips open the picker; popup has skip and commission; reserved writ
   assert.match(js, /font-size:17px !important/);
   const html = read('index.html');
   assert.match(html, /status-deal\.js\?v=1/);
-  assert.match(html, /features\.js\?v=57/);
+  assert.match(html, /features\.js\?v=58/);
   assert.match(read('sw.js'), /'status-deal\.js'/);
   assert.match(read('features.js'), /if \(window\.__sdSkipComm\) \{ snap\[u\.id\] = u\.status; return; \}/);
 });

@@ -155,6 +155,7 @@ async function r2AuthH() { const h = await authH(); return { Authorization: h.Au
 async function r2Put(relPath, blob) {
   const h = await r2AuthH();
   const r = await fetch(R2_PUB + relPath, { method: 'PUT', headers: { ...h, 'Content-Type': 'image/jpeg' }, body: blob }).catch(() => null);
+  if (!r || !r.ok) console.warn('r2Put failed', relPath, r && r.status);
   return !!(r && r.ok);
 }
 async function r2Exists(url) {
@@ -166,10 +167,31 @@ const cloudCache = {};
 // eslint-disable-next-line
 const _rid = () => { const a = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const r = crypto.getRandomValues(new Uint8Array(6)); return Array.from(r, x => a[x % a.length]).join(''); };
 async function toJpeg(blob, max, q) {
-  const bmp = await createImageBitmap(blob); const r = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * r); c.height = Math.round(bmp.height * r);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  return await new Promise(res => c.toBlob(res, 'image/jpeg', q || 0.8));
+  if (!blob) return null;
+  let img = null, revoke = '';
+  try {
+    img = await createImageBitmap(blob);
+  } catch (e) {
+    img = await new Promise((res, rej) => {
+      const el = new Image();
+      revoke = URL.createObjectURL(blob);
+      el.onload = () => res(el);
+      el.onerror = rej;
+      el.src = revoke;
+    });
+  }
+  try {
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    const r = Math.min(1, max / Math.max(1, w0, h0));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w0 * r)); c.height = Math.max(1, Math.round(h0 * r));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const out = await new Promise(res => c.toBlob(res, 'image/jpeg', q || 0.8));
+    if (out && out.size) return out;
+    return (blob instanceof Blob && blob.size > 0 && blob.size <= 2 * 1024 * 1024 && blob.type === 'image/jpeg') ? blob : null;
+  } finally {
+    if (img && img.close) try { img.close(); } catch (e) {}
+    if (revoke) try { URL.revokeObjectURL(revoke); } catch (e) {}
+  }
 }
 const THUMB_CACHE = 'public, max-age=31536000, immutable';
 // ~480px JPEG for catalog cards. Never replaces the original file.
@@ -381,7 +403,9 @@ async function cloudLink(u, o, withPhotos) {
       let ok = await r2Exists(url);
       let jpg = null;
       if (!ok) {
-        try { const src = p.full || (W.fullBlobOf ? await W.fullBlobOf(p) : p.thumb); for (const [m, q] of [[1080, 0.72], [1080, 0.6], [900, 0.6]]) { jpg = await toJpeg(src, m, q); if (jpg.size <= 600000) break; } } catch (e) { jpg = null; }
+        let src = null;
+        try { src = p.full || (W.fullBlobOf ? await W.fullBlobOf(p) : null) || p.thumb; if (src) { for (const [m, q] of [[1080, 0.72], [1080, 0.6], [900, 0.6]]) { jpg = await toJpeg(src, m, q); if (jpg && jpg.size <= 600000) break; } } } catch (e) { jpg = null; }
+        if (!jpg && src instanceof Blob && src.size > 0 && src.size <= 2 * 1024 * 1024 && (!src.type || src.type === 'image/jpeg')) jpg = src;
         for (let t = 0; jpg && t < 3 && !ok; t++) { ok = await r2Put(relPath, jpg); if (!ok) await new Promise(r => setTimeout(r, 800 * (t + 1))); }
       }
       if (ok && p === sorted[0]) {
