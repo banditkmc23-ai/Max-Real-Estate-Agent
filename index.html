@@ -3926,7 +3926,7 @@ async function fullBlobOf(p) {
   if (!p) return null;
   if (p.full) return p.full;
   // Public room-photos URL first. The private user-photos bucket may be empty; waiting on it blocks copy/share.
-  if (p.url) { if (remoteBlobCache.has(p.url)) return remoteBlobCache.get(p.url); try { const r = await fetch(p.url, { mode: 'cors', credentials: 'omit' }); if (r.ok) { const b = await r.blob(); if (b && b.size) { remoteBlobCache.set(p.url, b); return b; } } } catch (e) {} }
+  if (p.url) { if (remoteBlobCache.has(p.url)) return remoteBlobCache.get(p.url); for (const u of [p.url, p.url + (p.url.includes('?') ? '&' : '?') + '_c=1']) { try { const r = await fetch(u, { mode: 'cors', credentials: 'omit', ...(u !== p.url ? { cache: 'reload' } : {}) }); if (r.ok) { const b = await r.blob(); if (b && b.size) { remoteBlobCache.set(p.url, b); return b; } } } catch (e) {} } }
   if (p.cloud && window.SYNC && SYNC.fullBlob) { try { const b = await SYNC.fullBlob(p); if (b) return b; } catch (e) {} }
   return p.thumb || null;
 }
@@ -4607,7 +4607,7 @@ checkBackupReminder();
   document.addEventListener('touchend', end, { capture: true }); document.addEventListener('touchcancel', end, { capture: true });
 })();
 
-const APP_VERSION = '9.60';
+const APP_VERSION = '9.61';
 document.querySelectorAll('#appVerLabel,[data-app-version]').forEach(el => { el.textContent = el.id === 'appVerLabel' || el.hasAttribute('data-app-version') ? 'v' + APP_VERSION : el.textContent; });
 async function checkUpdate() {
   try { const r = await fetch(location.pathname + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; const m = (await r.text()).match(/const APP_VERSION = '([^']+)'/); if (m && m[1] !== APP_VERSION) { const el = document.getElementById('newVer'); if (el) el.textContent = 'v' + m[1]; const ub = document.getElementById('updateBar'); if (ub) ub.classList.remove('hidden'); } } catch (e) {}
@@ -4710,7 +4710,7 @@ function sfPreview() {
 <script src="photo-safety.js?v=51"></script>
 <script src="tiktok-link.js?v=1"></script>
 <script src="movecondo-link.js?v=54"></script>
-<script src="features.js?v=57"></script>
+<script src="features.js?v=58"></script>
 <script src="status-deal.js?v=1"></script>
 <script src="cf-client.js?v=1"></script>
 <script src="room-summary.js?v=2"></script>
