@@ -1513,7 +1513,7 @@ function reloadFromStorage(opts) {
   try { (window.FX && FX.reloaders || []).forEach(f => f()); } catch (e) {}
   if (!opts.keepMedia) {
     try { loadAvatar(); loadHeroImage(); } catch (e) {}
-    try { miniPhotoCache.clear(); photoUrlCache.clear(); } catch (e) {}
+    try { clearMiniPhotoCache(); photoUrlCache.clear(); } catch (e) {}
   }
   try { refreshCounts().then(() => { render(); renderCustomers(); }); } catch (e) {}
 }
@@ -1914,13 +1914,15 @@ const favBtn = (u, cls = '') => `<button onclick="toggleFav('${u.id}', event)" c
 function fmtK(n) { n = Number(n) || 0; return n >= 1000 ? (Math.round(n / 100) / 10).toString().replace(/\.0$/, '') + 'k' : String(n); }
 function openPricePop() { ['pricePopOv','pricePop'].forEach(id => document.getElementById(id).classList.remove('hidden')); lucide.createIcons(); setTimeout(() => { const el = document.getElementById('priceMin'); if (el) el.focus(); }, 60); }
 function closePricePop() { ['pricePopOv','pricePop'].forEach(id => document.getElementById(id).classList.add('hidden')); }
+let priceDebounce = null;
 function onPriceInput() {
   const minEl = document.getElementById('priceMin'), maxEl = document.getElementById('priceMax');
   priceMin = minEl && minEl.value ? Number(minEl.value) : null;
   priceMax = maxEl && maxEl.value ? Number(maxEl.value) : null;
   const clearBtn = document.getElementById('priceClearBtn');
   if (clearBtn) clearBtn.classList.toggle('hidden', !priceMin && !priceMax);
-  render();
+  clearTimeout(priceDebounce);
+  priceDebounce = setTimeout(() => render(), 120);
 }
 function clearPriceRange() {
   ['priceMin','priceMax'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
@@ -2287,7 +2289,7 @@ function openDetailView(unitId, opts) {
   if (opts && opts.skipHistory || window.__viewRestoring) return;
   pushOverlayHistory();
 }
-function closeDetailView(opts) {
+function closeDetailView(opts) { clearDvBlobUrls();
   flushInlineEdit(true);
   if (window.keepFieldRestore) keepFieldRestore();
   const was = detailUnitId;
@@ -2314,8 +2316,10 @@ function dvSync() {
   const c = document.getElementById('dvCnt'); if (c) c.textContent = (i + 1) + '/' + n;
   document.querySelectorAll('#dvDots i').forEach((d, k) => d.classList.toggle('on', k === i));
 }
+let dvBlobUrls = [];
+function clearDvBlobUrls() { dvBlobUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} }); dvBlobUrls = []; }
 async function loadDetailCover(unitId) {
-  clearInterval(dvTimer); window.dvTab = window.dvTabFor === unitId ? window.dvTab : 'desc'; window.dvTabFor = unitId;
+  clearInterval(dvTimer); clearDvBlobUrls(); window.dvTab = window.dvTabFor === unitId ? window.dvTab : 'desc'; window.dvTabFor = unitId;
   if (!db) return;
   try {
     const ps = await getUnitPhotos(unitId);
@@ -2326,8 +2330,7 @@ async function loadDetailCover(unitId) {
       if (c && c.thumb) {
         tr.innerHTML = `<div class="dv-sl" onclick="openPhotoViewer('${unitId}', 0)"><img alt=""></div>`;
         const im = tr.querySelector('img');
-        im.onerror = function () { im.onerror = null; if (c.full && c.full !== c.thumb) im.src = c.full; };
-        im.src = c.thumb;
+        MAX_IMG_GUARD.bindImg(im, c.thumb, c.full && c.full !== c.thumb ? c.full : '', true);
         const dots = document.getElementById('dvDots'); if (dots) dots.innerHTML = '';
         const cnt = document.getElementById('dvCnt'); if (cnt) cnt.textContent = '1/1';
         wrap.classList.remove('hidden');
@@ -2339,7 +2342,19 @@ async function loadDetailCover(unitId) {
     ps.sort((a, b) => (b.cover ? 1 : 0) - (a.cover ? 1 : 0));
     tr.innerHTML = ps.map((p, i) => `<div class="dv-sl" onclick="openPhotoViewer('${unitId}', ${i})"><img data-i="${i}" alt="" ${i > 1 ? 'loading="lazy"' : ''}></div>`).join('');
     const imgs = tr.querySelectorAll('img');
-    ps.forEach((p, i) => { const src = coverSrc(p); if (src) imgs[i].src = src; if (i < 2 && typeof fullBlobOf === "function") fullBlobOf(p).then(b => { if (b && b !== p.thumb) imgs[i].src = URL.createObjectURL(b); }).catch(() => {}); });
+    ps.forEach((p, i) => {
+      const src = coverSrc(p);
+      MAX_IMG_GUARD.bindImg(imgs[i], src, '', i < 2);
+      if (i < 2 && typeof fullBlobOf === "function" && !MAX_IMG_GUARD.isLegacyBlocked(p && p.url)) {
+        fullBlobOf(p).then(b => {
+          if (b && b !== p.thumb && detailUnitId === unitId) {
+            const u = URL.createObjectURL(b);
+            dvBlobUrls.push(u);
+            imgs[i].src = u;
+          }
+        }).catch(() => {});
+      }
+    });
     document.getElementById('dvDots').innerHTML = ps.length > 1 ? ps.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('') : '';
     document.getElementById('dvCnt').textContent = '1/' + ps.length;
     wrap.classList.remove('hidden'); dvIdx = 0;
@@ -3164,24 +3179,82 @@ function renderAvailableScroll() {
     const pic = stored || (cover && cover.n) || 0;
     const showImg = !!(stored || (cover && cover.thumb));
     return `<div class="h-card" onclick="openDetailView('${u.id}')">
-      <div class="h-card-img">${showImg ? `<img id="hscroll-${u.id}" alt="">` : `<div class="w-full h-full flex items-center justify-center text-slate-300"><i data-lucide="image" class="w-8 h-8"></i></div>`}${pic ? `<span class="absolute top-2 right-2 bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-2 py-0.5 rounded-full">${pic} รูป</span>` : ''}</div>
+      <div class="h-card-img">${showImg ? `<img id="hscroll-${u.id}" loading="lazy" decoding="async" alt="">` : `<div class="w-full h-full flex items-center justify-center text-slate-300"><i data-lucide="image" class="w-8 h-8"></i></div>`}${pic ? `<span class="absolute top-2 right-2 bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-2 py-0.5 rounded-full">${pic} รูป</span>` : ''}</div>
       <div class="h-card-body"><p class="h-card-title truncate">${esc(u.project || '-')}</p><p class="h-card-sub truncate">${u.building ? esc(u.building) + ' · ' : ''}ห้อง ${esc(u.room)} · ${esc(u.type || '-')}</p><p class="h-card-price">${Number(u.rent) > 0 || !Number(u.salePrice) ? `${baht(u.rent)}<span class="text-[10px] font-normal text-slate-400">/เดือน</span>` : `ขาย ${baht(u.salePrice)}`}</p>${Number(u.rent) > 0 && Number(u.salePrice) > 0 ? `<p class="text-[10px] font-semibold text-brick-700">ขาย ${baht(u.salePrice)}</p>` : ''}</div>
     </div>`;
   }).join('');
   lucide.createIcons();
   available.forEach(u => { const c = cloudCover(u.id); if (photoCount[u.id] || (c && c.thumb)) loadHScrollPhoto(u.id); });
 }
+/* v9.62: Image stability guard — prevents Safari broken [?] icons and stops legacy Supabase 402 storms
+   from starving Cloudflare R2 photos. Local blob: and R2 URLs are never blocked. */
+const MAX_IMG_GUARD = (function () {
+  const LEGACY_HOST = 'ekpavjlebbclapjdupwf.supabase.co';
+  const failedUrls = new Set();
+  let legacyFails = 0;
+  const isLegacy = u => typeof u === 'string' && u.includes(LEGACY_HOST);
+  const isSafe = u => typeof u === 'string' && (u.startsWith('blob:') || u.startsWith('data:') || u.includes('max-agent-photos.max-agent-kmc.workers.dev'));
+  function isLegacyBlocked(u) {
+    if (!u || isSafe(u)) return false;
+    if (failedUrls.has(u)) return true;
+    return isLegacy(u) && legacyFails >= 3;
+  }
+  function noteFailed(u) {
+    if (!u || isSafe(u)) return;
+    failedUrls.add(u);
+    if (isLegacy(u)) legacyFails++;
+  }
+  function reset() { failedUrls.clear(); legacyFails = 0; }
+  if (typeof addEventListener === 'function') addEventListener('online', reset);
+  function showPlaceholder(img) {
+    if (!img) return;
+    img.removeAttribute('src');
+    img.style.display = 'none';
+    const box = img.parentElement;
+    if (box && !box.querySelector('.img-fallback-ph')) {
+      const ph = document.createElement('div');
+      ph.className = 'img-fallback-ph w-full h-full flex items-center justify-center text-slate-300 pointer-events-none';
+      ph.innerHTML = '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
+      box.insertBefore(ph, box.firstChild);
+    }
+  }
+  function bindImg(img, src, fallbackSrc, eager) {
+    if (!img) return false;
+    if (!eager) img.loading = 'lazy';
+    img.decoding = 'async';
+    const primary = src && !isLegacyBlocked(src) ? src : '';
+    const backup = fallbackSrc && fallbackSrc !== primary && !isLegacyBlocked(fallbackSrc) ? fallbackSrc : '';
+    const chosen = primary || backup;
+    if (!chosen) { showPlaceholder(img); return false; }
+    img.style.display = '';
+    const oldPh = img.parentElement && img.parentElement.querySelector('.img-fallback-ph');
+    if (oldPh) oldPh.remove();
+    img.onerror = function () {
+      noteFailed(chosen);
+      if (primary && backup && img.src !== backup) {
+        img.onerror = function () { noteFailed(backup); img.onerror = null; showPlaceholder(img); };
+        img.src = backup;
+      } else {
+        img.onerror = null;
+        showPlaceholder(img);
+      }
+    };
+    img.src = chosen;
+    return true;
+  }
+  return { isLegacyBlocked, noteFailed, reset, showPlaceholder, bindImg };
+})();
+window.MAX_IMG_GUARD = MAX_IMG_GUARD;
+
 function useCloudCover(img, unitId) {
   const c = cloudCover(unitId);
   if (!img || !c || !c.thumb) return false;
   const full = c.full && c.full !== c.thumb ? c.full : '';
-  img.onerror = function () { img.onerror = null; if (full) img.src = full; };
-  img.src = c.thumb;
-  return true;
+  return MAX_IMG_GUARD.bindImg(img, c.thumb, full, false);
 }
 async function loadHScrollPhoto(unitId) {
   const img = document.getElementById('hscroll-' + unitId); if (!img) return;
-  try { const ps = await getUnitPhotos(unitId); if (ps.length) { const url = coverSrc(ps[0]); if (url) { img.src = url; img.classList.add('w-full','h-full','object-cover'); return; } } } catch (e) {}
+  try { const ps = await getUnitPhotos(unitId); if (ps.length) { const url = coverSrc(ps[0]); if (url) { img.classList.add('w-full','h-full','object-cover'); MAX_IMG_GUARD.bindImg(img, url, '', false); return; } } } catch (e) {}
   if (useCloudCover(img, unitId)) img.classList.add('w-full','h-full','object-cover');
 }
 
@@ -3282,7 +3355,7 @@ function render() {
   }
   if (detailUnitId) renderDetailView();
   lucide.createIcons();
-  list.forEach(x => { const c = cloudCover(x.id); if (photoCount[x.id] || (c && c.thumb)) loadMiniCardPhoto(x.id); });
+  observeMiniCardPhotos(list);
 }
 
 function cloudCover(unitId) {
@@ -3298,7 +3371,7 @@ function cardRowHTML(x) {
   const sz = Number(x.size) ? ` · ${esc(x.size)} ตร.ม.` : '';
   return `<div class="unit-card g-card" onclick="openDetailView('${x.id}')">
     <div class="g-img">
-      ${showImg ? `<img id="mini-${x.id}" alt="" onclick="event.stopPropagation(); openPhotoViewer('${x.id}', 0)">` : `<i data-lucide="image" class="w-7 h-7 text-slate-300"></i>`}
+      ${showImg ? `<img id="mini-${x.id}" loading="lazy" decoding="async" alt="" onclick="event.stopPropagation(); openPhotoViewer('${x.id}', 0)">` : `<i data-lucide="image" class="w-7 h-7 text-slate-300"></i>`}
       <span class="g-badge ${m.cls} border">${m.short ? m.short : m.label}</span>
       <span class="g-fav" onclick="event.stopPropagation()">${favBtn(x)}</span>
       ${pic ? `<span class="g-cnt">${pic} รูป</span>` : ''}
@@ -3327,7 +3400,7 @@ function listRowHTML(x) {
   return `<div class="unit-row bg-white border border-slate-700 rounded-2xl overflow-hidden" onclick="openDetailView('${x.id}')">
     <div class="flex items-center gap-3 p-3">
       <div class="shrink-0 w-12 h-12 rounded-xl overflow-hidden bg-slate-100 flex items-center justify-center text-slate-400 relative">
-        ${pic ? `<img id="mini-${x.id}" class="w-full h-full object-cover" alt="" onclick="event.stopPropagation(); openPhotoViewer('${x.id}', 0)">` : `<i data-lucide="image" class="w-5 h-5"></i>`}
+        ${pic ? `<img id="mini-${x.id}" loading="lazy" decoding="async" class="w-full h-full object-cover" alt="" onclick="event.stopPropagation(); openPhotoViewer('${x.id}', 0)">` : `<i data-lucide="image" class="w-5 h-5"></i>`}
       </div>
       <div class="flex-1 text-left min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap"><p class="text-xs font-semibold text-ink truncate">${esc(x.project)}${x.building ? ' · ' + esc(x.building) : ''} · ${esc(x.room)}</p>${hasNote ? `<i data-lucide="sticky-note" class="w-2.5 h-2.5 text-amber-500 shrink-0"></i>` : ''}${linkedCount ? `<span class="link-badge"><i data-lucide="users" class="w-2.5 h-2.5"></i>${linkedCount}</span>` : ''}</div>
@@ -3348,10 +3421,44 @@ function listRowHTML(x) {
   </div>`;
 }
 const miniPhotoCache = new Map();
+function clearMiniPhotoCache() {
+  miniPhotoCache.forEach(u => { if (typeof u === 'string' && u.startsWith('blob:')) try { URL.revokeObjectURL(u); } catch (e) {} });
+  clearMiniPhotoCache();
+}
+let miniCardIO = null;
+function observeMiniCardPhotos(list) {
+  if (miniCardIO) { try { miniCardIO.disconnect(); } catch (e) {} miniCardIO = null; }
+  const targets = [];
+  for (const x of list) {
+    const c = cloudCover(x.id);
+    if (!photoCount[x.id] && !(c && c.thumb)) continue;
+    const img = document.getElementById('mini-' + x.id);
+    if (!img) continue;
+    if (miniPhotoCache.has(x.id)) { MAX_IMG_GUARD.bindImg(img, miniPhotoCache.get(x.id), '', false); continue; }
+    targets.push([x.id, img]);
+  }
+  if (!targets.length) return;
+  if (typeof IntersectionObserver !== 'function') {
+    targets.forEach(([id]) => loadMiniCardPhoto(id));
+    return;
+  }
+  miniCardIO = new IntersectionObserver(entries => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const uid = en.target.dataset && en.target.dataset.uid;
+      miniCardIO.unobserve(en.target);
+      if (uid) loadMiniCardPhoto(uid);
+    }
+  }, { root: null, rootMargin: '400px 0px' });
+  for (const [id, img] of targets) {
+    img.dataset.uid = id;
+    miniCardIO.observe(img);
+  }
+}
 async function loadMiniCardPhoto(unitId) {
   const img = document.getElementById('mini-' + unitId); if (!img) return;
-  if (miniPhotoCache.has(unitId)) { img.src = miniPhotoCache.get(unitId); return; }
-  try { const ps = await getUnitPhotos(unitId); if (ps.length) { const url = coverSrc(ps[0]); if (url) { miniPhotoCache.set(unitId, url); const img2 = document.getElementById('mini-' + unitId); if (img2) img2.src = url; return; } } } catch (e) {}
+  if (miniPhotoCache.has(unitId)) { MAX_IMG_GUARD.bindImg(img, miniPhotoCache.get(unitId), '', false); return; }
+  try { const ps = await getUnitPhotos(unitId); if (ps.length) { const url = coverSrc(ps[0]); if (url) { miniPhotoCache.set(unitId, url); const img2 = document.getElementById('mini-' + unitId); if (img2) MAX_IMG_GUARD.bindImg(img2, url, '', false); return; } } } catch (e) {}
   useCloudCover(img, unitId);
 }
 
@@ -3821,7 +3928,7 @@ async function importData(file) {
       await refreshCounts();
     }
     dropRoomShare();
-    miniPhotoCache.clear();
+    clearMiniPhotoCache();
     render(); renderCustomers(); closeBackup();
     toast(`กู้คืน: ห้อง +${added}/${updated} · ลูกค้า +${cAdd}/${cUpd} · รูป ${pAdded}`);
   } catch (e) { toast('กู้คืนไม่สำเร็จ: ' + e.message); }
@@ -3908,7 +4015,7 @@ async function ensureDB() {
   if (db && await dbProbe(db)) return db;
   if (dbOpening) return dbOpening;
   const old = db, wasBroken = !!old; db = null; try { old && old.close(); } catch (e) {}
-  dbOpening = openDB().then(d => { if (wasBroken) { console.warn('IndexedDB reconnected'); refreshCounts().then(() => { try { miniPhotoCache.clear(); render(); } catch (e) {} }).catch(() => {}); } return d; }).finally(() => { dbOpening = null; });
+  dbOpening = openDB().then(d => { if (wasBroken) { console.warn('IndexedDB reconnected'); refreshCounts().then(() => { try { clearMiniPhotoCache(); render(); } catch (e) {} }).catch(() => {}); } return d; }).finally(() => { dbOpening = null; });
   return dbOpening;
 }
 window.ensureDB = ensureDB;
@@ -4607,7 +4714,7 @@ checkBackupReminder();
   document.addEventListener('touchend', end, { capture: true }); document.addEventListener('touchcancel', end, { capture: true });
 })();
 
-const APP_VERSION = '9.61';
+const APP_VERSION = '9.62';
 document.querySelectorAll('#appVerLabel,[data-app-version]').forEach(el => { el.textContent = el.id === 'appVerLabel' || el.hasAttribute('data-app-version') ? 'v' + APP_VERSION : el.textContent; });
 async function checkUpdate() {
   try { const r = await fetch(location.pathname + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; const m = (await r.text()).match(/const APP_VERSION = '([^']+)'/); if (m && m[1] !== APP_VERSION) { const el = document.getElementById('newVer'); if (el) el.textContent = 'v' + m[1]; const ub = document.getElementById('updateBar'); if (ub) ub.classList.remove('hidden'); } } catch (e) {}
@@ -4712,9 +4819,9 @@ function sfPreview() {
 <script src="movecondo-link.js?v=54"></script>
 <script src="features.js?v=58"></script>
 <script src="status-deal.js?v=1"></script>
-<script src="cf-client.js?v=1"></script>
+<script src="cf-client.js?v=2"></script>
 <script src="room-summary.js?v=2"></script>
-<script src="sync.js?v=58"></script>
+<script src="sync.js?v=59"></script>
 <script src="photo-restore.js?v=47"></script>
 <script src="condo-geo.js?v=43"></script>
 <script src="condo-map.js?v=49"></script>
