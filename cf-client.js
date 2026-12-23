@@ -73,6 +73,7 @@ function createClient(opts) {
     refreshInFlight = (async function () {
       var cur = loadSession();
       if (!cur || !cur.refresh_token) return null;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return cur;
       var r = await reqJson('/auth/refresh', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

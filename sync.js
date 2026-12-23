@@ -998,7 +998,7 @@ async function sync(opts = {}) {
     const chip = chipNow(false, held);
     setStatus(chip.state, chip.detail);
     if (!filling) { filling = true; fillFulls().then(() => { const c = chipNow(false, false); setStatus(c.state, c.detail); }).catch(() => {}).finally(() => { filling = false; }); }
-  } catch (e) { console.warn('sync failed', e); setStatus(navigator.onLine ? 'error' : 'offline', String(e && e.message || e)); }
+  } catch (e) { console.warn('sync failed', e); const m = String(e && e.message || e); const isAbort = (e && e.name === 'AbortError') || /aborted|timeout/i.test(m); setStatus(navigator.onLine ? 'error' : 'offline', isAbort ? 'เชื่อมต่อช้า ระบบจะลองใหม่อัตโนมัติ' : m); }
   finally { if (my === gen) { running = false; if (again) { again = false; schedule(3000); } } }
 }
 function schedule(ms) { if (!user) return; clearTimeout(timer); timer = setTimeout(sync, ms); }
@@ -1022,7 +1022,8 @@ if (typeof W.tx === 'function') {
 }
 addEventListener('online', () => schedule(500));
 addEventListener('offline', () => setStatus(user ? 'offline' : 'off'));
-const wake = () => { if (document.visibilityState !== 'hidden') schedule(400); };
+let lastWakeAt = 0;
+const wake = () => { if (document.visibilityState === 'hidden') return; const t = now(); if (t - lastWakeAt < 1500) return; lastWakeAt = t; schedule(400); };
 document.addEventListener('visibilitychange', wake);
 addEventListener('focus', wake); addEventListener('pageshow', wake);
 // iOS Home Screen apps sometimes resume without any event: a touch after >30s idle also triggers a pull

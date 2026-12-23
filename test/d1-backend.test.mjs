@@ -118,15 +118,15 @@ test('MAX_CF auth auto-refreshes expiring JWT and retries 401 on db calls', asyn
   assert.deepEqual(pushed.data, [{ r_kind: 'unit', r_id: 'u1' }]);
 });
 
-test('v9.61 wiring: Cloudflare Worker endpoints, sw v100, CSP keeps legacy Supabase img-src', () => {
+test('v9.62 wiring: Cloudflare Worker endpoints, sw v101, CSP keeps legacy Supabase img-src', () => {
   const html = read('index.html');
-  assert.ok(html.includes("const APP_VERSION = '9.61'"));
-  assert.ok(html.includes('<script src="cf-client.js?v=1"></script>'));
+  assert.ok(html.includes("const APP_VERSION = '9.62'"));
+  assert.ok(html.includes('<script src="cf-client.js?v=2"></script>'));
   assert.ok(!html.includes('vendor/supabase.js'));
-  assert.ok(html.indexOf('cf-client.js?v=1') < html.indexOf('sync.js?v=58'));
+  assert.ok(html.indexOf('cf-client.js?v=2') < html.indexOf('sync.js?v=59'));
 
   const sw = read('sw.js');
-  assert.ok(sw.includes("const VERSION = 'v100'"));
+  assert.ok(sw.includes("const VERSION = 'v101'"));
   assert.ok(sw.includes("'cf-client.js'"));
   assert.ok(!sw.includes('vendor/supabase.js'));
 
@@ -150,7 +150,7 @@ test('v9.61 wiring: Cloudflare Worker endpoints, sw v100, CSP keeps legacy Supab
   }
 });
 
-test('v9.61 share upload hardening: fullBlobOf CORS cache-bust retry & toJpeg Image fallback', () => {
+test('v9.62 share upload hardening: fullBlobOf CORS cache-bust retry & toJpeg Image fallback', () => {
   const html = read('index.html');
   assert.ok(html.includes("_c=1") && html.includes("cache: 'reload'"), 'fullBlobOf must retry with cache-bust on CORS cache poison');
   const feat = read('features.js');
