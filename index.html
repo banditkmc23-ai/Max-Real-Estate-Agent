@@ -2836,6 +2836,7 @@ function deleteUnit() {
   const id = document.getElementById('f_id').value;
   const u = units.find(x => x.id === id);
   if (!u || !confirm(`ลบ ${u.project} ห้อง ${u.room}?`)) return;
+  try { if (window.SYNC && SYNC.noteUnitDeleted) SYNC.noteUnitDeleted(id); } catch (e) {}
   units = units.filter(x => x.id !== id);
   customers.forEach(c => { c.linkedUnits = (c.linkedUnits || []).filter(x => x !== id); });
   persistCust();
@@ -4033,7 +4034,7 @@ async function fullBlobOf(p) {
   if (!p) return null;
   if (p.full) return p.full;
   // Public room-photos URL first. The private user-photos bucket may be empty; waiting on it blocks copy/share.
-  if (p.url) { if (remoteBlobCache.has(p.url)) return remoteBlobCache.get(p.url); for (const u of [p.url, p.url + (p.url.includes('?') ? '&' : '?') + '_c=1']) { try { const r = await fetch(u, { mode: 'cors', credentials: 'omit', ...(u !== p.url ? { cache: 'reload' } : {}) }); if (r.ok) { const b = await r.blob(); if (b && b.size) { remoteBlobCache.set(p.url, b); return b; } } } catch (e) {} } }
+  if (p.url) { if (remoteBlobCache.has(p.url)) return remoteBlobCache.get(p.url); const src0 = preferR2PhotoUrl(p.url); for (const u of [src0, src0 + (src0.includes('?') ? '&' : '?') + '_c=1', ...(src0 !== p.url ? [p.url] : [])]) { try { const r = await fetch(u, { mode: 'cors', credentials: 'omit', ...(u !== p.url ? { cache: 'reload' } : {}) }); if (r.ok) { const b = await r.blob(); if (b && b.size) { remoteBlobCache.set(p.url, b); return b; } } } catch (e) {} } }
   if (p.cloud && window.SYNC && SYNC.fullBlob) { try { const b = await SYNC.fullBlob(p); if (b) return b; } catch (e) {} }
   return p.thumb || null;
 }
@@ -4132,6 +4133,19 @@ async function makeCollage(selectedPhotos) {
 // ============== GALLERY ==============
 let galleryUnitId = null, galleryPhotos = [], lbIndex = 0;
 const photoUrlCache = new Map();
+/* v9.63: a legacy Supabase Storage URL is loaded from its R2 copy first. */
+function preferR2PhotoUrl(u) { const S = window.MAX_PHOTO_SAFETY; return (S && S.preferR2Url && typeof u === 'string') ? S.preferR2Url(u) : u; }
+/* Last resort only: an R2 public URL that failed may still exist on legacy Supabase Storage. Tried once per image. */
+document.addEventListener('error', function (e) {
+  const img = e.target; if (!img || img.tagName !== 'IMG') return;
+  const S = window.MAX_PHOTO_SAFETY; if (!S || !S.legacySupabaseUrl) return;
+  const src = img.getAttribute('src') || '';
+  if (!src || img.dataset.sbTried === '1' || src.startsWith('blob:') || src.startsWith('data:')) return;
+  const legacy = S.legacySupabaseUrl(src); if (!legacy) return;
+  img.dataset.sbTried = '1';
+  e.stopImmediatePropagation();
+  img.src = legacy;
+}, true);
 function coverSrc(p) {
   if (!p) return '';
   if (p.thumb) { try { const u = URL.createObjectURL(p.thumb); if (u) return u; } catch (e) {} }
@@ -4714,7 +4728,7 @@ checkBackupReminder();
   document.addEventListener('touchend', end, { capture: true }); document.addEventListener('touchcancel', end, { capture: true });
 })();
 
-const APP_VERSION = '9.62';
+const APP_VERSION = '9.63';
 document.querySelectorAll('#appVerLabel,[data-app-version]').forEach(el => { el.textContent = el.id === 'appVerLabel' || el.hasAttribute('data-app-version') ? 'v' + APP_VERSION : el.textContent; });
 async function checkUpdate() {
   try { const r = await fetch(location.pathname + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; const m = (await r.text()).match(/const APP_VERSION = '([^']+)'/); if (m && m[1] !== APP_VERSION) { const el = document.getElementById('newVer'); if (el) el.textContent = 'v' + m[1]; const ub = document.getElementById('updateBar'); if (ub) ub.classList.remove('hidden'); } } catch (e) {}
@@ -4814,14 +4828,14 @@ function sfPreview() {
 </script>
 <script src="catalog-covers.js?v=2"></script>
 <script src="photo-copy.js?v=7"></script>
-<script src="photo-safety.js?v=51"></script>
+<script src="photo-safety.js?v=52"></script>
 <script src="tiktok-link.js?v=1"></script>
 <script src="movecondo-link.js?v=54"></script>
 <script src="features.js?v=58"></script>
 <script src="status-deal.js?v=1"></script>
 <script src="cf-client.js?v=2"></script>
-<script src="room-summary.js?v=2"></script>
-<script src="sync.js?v=59"></script>
+<script src="room-summary.js?v=3"></script>
+<script src="sync.js?v=60"></script>
 <script src="photo-restore.js?v=47"></script>
 <script src="condo-geo.js?v=43"></script>
 <script src="condo-map.js?v=49"></script>

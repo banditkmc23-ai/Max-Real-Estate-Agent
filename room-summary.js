@@ -195,12 +195,21 @@
     return { thumb: host + m[1] + '/' + stem + '-t.jpg', full: base };
   }
 
+  var SB_AUTH = 'https://ekpavjlebbclapjdupwf.supabase.co/storage/v1/object/authenticated/user-photos/';
+  /* v9.63: legacy Supabase Storage covers are read from the R2 copy at the same path. */
+  function preferR2(url) {
+    url = String(url || '');
+    if (url.indexOf(PUB) === 0 && url.length > PUB.length) return R2_PUB + url.slice(PUB.length);
+    if (url.indexOf(SB_AUTH) === 0 && url.length > SB_AUTH.length) return R2_PRIV + url.slice(SB_AUTH.length);
+    return url;
+  }
+
   function coverSpec(row) {
     if (!row) return null;
     var n = Number(row.photo_n != null ? row.photo_n : row.n);
     if (!isFinite(n) || n < 0) n = 0;
     n = Math.round(n);
-    var rawUrl = String(row.cover_url || row.coverUrl || '').split('?')[0];
+    var rawUrl = preferR2(String(row.cover_url || row.coverUrl || '').split('?')[0]);
     var pub = coverFromUrl(rawUrl);
     if (pub) return { unitId: String(row.id), thumb: pub.thumb, full: pub.full, n: n, privateId: '' };
     if (rawUrl.indexOf(R2_PRIV) === 0 && /\.(jpe?g|png|webp)$/i.test(rawUrl)) {
