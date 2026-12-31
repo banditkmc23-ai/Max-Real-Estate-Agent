@@ -213,11 +213,11 @@ function createClient(opts) {
       if (!r.ok) return { data: null, error: new Error((r.data && r.data.error) || ('pull HTTP ' + r.status)) };
       return { data: (r.data && r.data.rows) || [], error: null };
     },
-    async push(rows) {
+    async push(rows, opts) {
       var r = await authedReq('/api/sync/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: rows }),
+        body: JSON.stringify(opts && opts.confirmBulkUnitDelete === true ? { rows: rows, confirmBulkUnitDelete: true } : { rows: rows }),
       });
       if (!r.ok) return { data: null, error: new Error((r.data && r.data.error) || ('push HTTP ' + r.status)) };
       return { data: (r.data && r.data.conflicts) || [], error: null };
