@@ -180,6 +180,7 @@ function notePhotoDeleted(ids, opts) {
 }
 /* v9.63: called only from the room delete button, after the user confirmed. */
 const UNIT_DEL_BULK_MAX = 3;
+let bulkUnitDeleteConfirmed = false;
 function noteUnitDeleted(id) {
   if (id == null || id === '') return;
   const k = 'unit|' + String(id);
@@ -399,6 +400,7 @@ async function push() {
   const unitDels = docs.filter(x => x.row.kind === 'unit' && x.row.deleted);
   if (unitDels.length > UNIT_DEL_BULK_MAX) {
     const ok = confirm(`แอปกำลังจะลบห้อง ${unitDels.length} ห้องออกจากคลาวด์ ถ้าคุณไม่ได้ตั้งใจลบ ให้กดยกเลิก`);
+    if (ok) bulkUnitDeleteConfirmed = true;
     if (!ok) {
       const block = new Set(unitDels.map(x => x.k));
       for (let i = docs.length - 1; i >= 0; i--) if (block.has(docs[i].k)) docs.splice(i, 1);
@@ -406,7 +408,7 @@ async function push() {
       console.warn('sync: refused bulk room deletion', unitDels.length);
     }
   }
-  await sendDocs(docs);
+  try { await sendDocs(docs); } finally { bulkUnitDeleteConfirmed = false; }
   await dropCloudDeleted(photoKeys);
   // photos: blobs first, then the doc (so a doc always points at uploaded files)
   let done = 0; const total = photoKeys.length;
@@ -434,6 +436,18 @@ async function push() {
           const m = await uploadPhoto(id); if (!m) { delete st.dirty[k]; continue; }
           const safe = await guardedPhotoMeta(id, m);
           if (!safe) { console.warn('sync: kept cloud photo url, local url empty', id); continue; }
+          // v9.64: never push a Supabase URL over a cloud row that has an R2 URL.
+          if (isSbUrl(safe.url)) {
+            let cloudUrl = null;
+            try { const g = await sb.db.getDoc('photo', id); if (g.error) throw g.error; cloudUrl = (g.data && g.data.data && g.data.data.url) || ''; }
+            catch (e) { cloudUrl = cloudPhotoUrl[id] != null ? cloudPhotoUrl[id] : null; }
+            if (cloudUrl == null) { console.warn('sync: held photo push with a Supabase url; cloud url unknown', id); continue; }
+            if (isR2Url(cloudUrl)) {
+              safe.url = cloudUrl;
+              try { const cur2 = await idb(pstore('readonly').get(id)); if (cur2) { cur2.url = cloudUrl; await idb(pstore('readwrite').put(cur2)); } } catch (e) {}
+              console.warn('sync: kept the cloud R2 photo url instead of a Supabase url', id);
+            }
+          }
           row = { kind: 'photo', id, rev: d.rev, data: safe };
         }
         await sendDocs([{ k, row }]);
@@ -473,7 +487,9 @@ async function sendDocs(docs) {
   let batch = [], size = 0;
   const flush = async () => {
     if (!batch.length) return; const b = batch; batch = []; size = 0;
-    const { data, error } = await sb.db.push(b.map(x => x.row)); if (error) throw error;
+    const rowsOut = b.map(x => x.row);
+    const sendBulkFlag = bulkUnitDeleteConfirmed && rowsOut.some(r => r.kind === 'unit' && r.deleted);
+    const { data, error } = await sb.db.push(rowsOut, sendBulkFlag ? { confirmBulkUnitDelete: true } : undefined); if (error) throw error;
     const rejected = new Set((data || []).map(r => r.r_kind + '|' + r.r_id));
     for (const x of b) {
       const d = st.dirty[x.k]; if (d && d.rev === x.row.rev) delete st.dirty[x.k];
@@ -617,6 +633,10 @@ function publicPhotoUrl(url) {
   if (S && S.isPublicRoomPhoto(url)) return url;
   return (typeof url === 'string' && (url.includes('/storage/v1/object/public/room-photos/') || url.startsWith(R2_PUB))) ? url : '';
 }
+/* v9.64: URL kinds. A Supabase URL must never replace an R2 / Worker URL. */
+const isSbUrl = u => typeof u === 'string' && u.includes('supabase.co');
+const isR2Url = u => typeof u === 'string' && u.includes('max-agent-photos.max-agent-kmc.workers.dev/');
+const cloudPhotoUrl = {};   // last URL pulled from the cloud for each photo id
 function rememberPub(id, url) {
   const p = publicPhotoUrl(url);
   if (!p || id == null || id === '') return;
@@ -703,7 +723,11 @@ async function applyPhotos(rows) {
       if (r.deleted) { await idb(pstore('readwrite').delete(r.id)); delete st.h[k]; if (st.explicitDel) delete st.explicitDel[r.id]; try { window.photoGone && photoGone([r.id]); } catch (e) {} }
       else {
         const m = r.data || {}, cur = await idb(pstore('readonly').get(r.id));
+        if (typeof m.url === 'string' && m.url) cloudPhotoUrl[r.id] = m.url;
         let pub = publicPhotoUrl(m.url) || publicPhotoUrl(cur && cur.url) || publicPhotoUrl((st.pubUrl || {})[r.id]);
+        // v9.64: the cloud row has an R2 URL, so an older Supabase URL kept locally or remembered
+        // from share data must not replace it (that used to be pushed back as a "url repair").
+        if (isR2Url(m.url) && isSbUrl(pub)) pub = '';
         let rec;
         const sameFile = cur && pmeta(cur).fsz === m.fsz && pmeta(cur).tsz === m.tsz;
         const keepFallback = cur && cur.privMiss && pub && cur.url === pub && !cur.thumb && !cur.full;
@@ -738,8 +762,9 @@ async function applyPhotos(rows) {
           : { url: rec.url || '' };
         if (resolved.url) rec.url = resolved.url;
         else delete rec.url;
+        if (isR2Url(m.url) && !isR2Url(rec.url)) { rec.url = m.url; delete rec.privMiss; }
         if (publicPhotoUrl(rec.url)) rememberPub(r.id, rec.url);
-        if (publicPhotoUrl(rec.url) && !publicPhotoUrl(m.url)) repair = true;
+        if (publicPhotoUrl(rec.url) && !publicPhotoUrl(m.url) && !(isSbUrl(rec.url) && isR2Url(m.url))) repair = true;
         await idb(pstore('readwrite').put(rec));
         st.h[k] = hash(JSON.stringify(pmeta(rec))); st.up[r.id] = (m.fsz || 0) + '/' + (m.tsz || 0);
         if (st.explicitDel) delete st.explicitDel[r.id];
@@ -832,7 +857,7 @@ async function adoptPublicPhoto(id, url) {
       const resolved = photoSafety() && photoSafety().resolvePhotoUrl
         ? photoSafety().resolvePhotoUrl({ incomingUrl: pub, existingUrl: cur.url || '' })
         : { url: pub };
-      if (resolved.url) cur.url = resolved.url;
+      if (resolved.url && !(isSbUrl(resolved.url) && isR2Url(cur.url))) cur.url = resolved.url;
       cur.privMiss = true;
       await idb(pstore('readwrite').put(cur));
       st.h['photo|' + id] = hash(JSON.stringify(pmeta(cur)));
