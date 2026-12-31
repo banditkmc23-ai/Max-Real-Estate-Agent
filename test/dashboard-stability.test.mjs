@@ -42,7 +42,7 @@ test('MAX_IMG_GUARD short-circuits legacy Supabase after 3 failures, never block
 
 test('v9.62 dashboard stability wiring: lazy IntersectionObserver, blob revocation, price debounce, sync wake dedup', () => {
   const html = read('index.html');
-  assert.ok(html.includes("const APP_VERSION = '9.62'"));
+  assert.ok(html.includes("const APP_VERSION = '9.63'"));
   assert.ok(html.includes('function observeMiniCardPhotos(list)'));
   assert.ok(html.includes('function clearMiniPhotoCache()'));
   assert.ok(html.includes('function clearDvBlobUrls()'));
@@ -57,5 +57,5 @@ test('v9.62 dashboard stability wiring: lazy IntersectionObserver, blob revocati
   assert.ok(cf.includes('navigator.onLine === false'));
 
   const sw = read('sw.js');
-  assert.ok(sw.includes("const VERSION = 'v101'"));
+  assert.ok(sw.includes("const VERSION = 'v102'"));
 });

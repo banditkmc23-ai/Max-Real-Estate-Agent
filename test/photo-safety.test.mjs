@@ -117,8 +117,10 @@ test('private download failure falls back to the public room-photos URL', () => 
   assert.equal(fallback.ok, true);
   assert.equal(fallback.fallback, true);
   assert.equal(fallback.url, PUB);
-  assert.equal(S.previewSrc({ id: 'p1', url: PUB }), PUB);
-  assert.equal(S.previewSrc({ id: 'p1', thumb: true, url: PUB }), PUB);
+  // v9.63: display reads the R2 copy of a legacy Supabase public URL
+  const R2PUB = PUB.replace('https://ekpavjlebbclapjdupwf.supabase.co/storage/v1/object/public/room-photos/', 'https://max-agent-photos.max-agent-kmc.workers.dev/r/');
+  assert.equal(S.previewSrc({ id: 'p1', url: PUB }), R2PUB);
+  assert.equal(S.previewSrc({ id: 'p1', thumb: true, url: PUB }), R2PUB);
   const noPublic = S.recordAfterPrivateFetch({ meta: { fsz: 10, tsz: 4 }, thumbOk: false, privateFailed: true });
   assert.equal(noPublic.ok, false);
   assert.equal(noPublic.retry, true);
@@ -144,14 +146,14 @@ test('client source no longer infers photo deletes and pulls before the first pu
   assert.match(features, /shareDecision\(/);
   assert.match(features, /imgsKept/);
   const html = read('index.html');
-  assert.match(html, /const APP_VERSION = '9.62'/);
-  assert.match(html, /photo-safety\.js\?v=51/);
+  assert.match(html, /const APP_VERSION = '9.63'/);
+  assert.match(html, /photo-safety\.js\?v=52/);
   assert.match(html, /UNIT_SHAPE\.normalizeUnits/);
   assert.doesNotMatch(html, /v9\.3(?!\d)/);
   assert.match(html, /function coverSrc/);
   assert.match(html, /function markPhotosUserDeleted/);
   assert.match(html, /SYNC\.notePhotoDeleted/);
-  assert.match(read('sw.js'), /const VERSION = 'v101'/);
+  assert.match(read('sw.js'), /const VERSION = 'v102'/);
   assert.match(read('sw.js'), /unit-shape\.js/);
   assert.match(sync, /canonicalJson/);
   assert.match(sync, /needsFullPullBeforePush/);

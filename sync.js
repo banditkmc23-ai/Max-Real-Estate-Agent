@@ -178,6 +178,15 @@ function notePhotoDeleted(ids, opts) {
   }
   saveSt();
 }
+/* v9.63: called only from the room delete button, after the user confirmed. */
+const UNIT_DEL_BULK_MAX = 3;
+function noteUnitDeleted(id) {
+  if (id == null || id === '') return;
+  const k = 'unit|' + String(id);
+  delete st.h[k];
+  markDirty(k, true, true);
+  saveSt();
+}
 function photoSafety() { return window.MAX_PHOTO_SAFETY || null; }
 function contentHash(kind, jsonString) {
   if (jsonString == null) return '';
@@ -232,7 +241,18 @@ function scanLS() {
     for (const k of Object.keys(st.h)) {
       if (!k.startsWith(pre)) continue; const id = k.slice(pre.length);
       if (a.kind === 'kv' && id !== a.key) continue;
-      if (!m.has(id)) { delete st.h[k]; markDirty(k, true); }
+      if (!m.has(id)) {
+        // v9.63: a room missing from this device's list is not a delete. Only a room the user
+        // deleted with the delete button (noteUnitDeleted) becomes a tombstone.
+        if (a.kind === 'unit') {
+          const d = st.dirty[k];
+          if (d && d.del && d.explicit) continue;
+          delete st.h[k];
+          if (d && d.del) { delete st.dirty[k]; console.warn('sync: dropped a room deletion that was not made with the delete button'); }
+          continue;
+        }
+        delete st.h[k]; markDirty(k, true);
+      }
     }
   }
 }
@@ -348,9 +368,15 @@ async function push() {
     if (RS && kind === 'unit' && st.summary && st.summary[id]) {
       const how = RS.pushDecision({ summary: true, deleted: !!d.del, sessionEdit: !!sessionEdits[k], explicit: !!(d && d.explicit) });
       if (how === 'skip') continue;
-      if (how === 'delete') { delete st.summary[id]; docs.push({ k, row: { kind, id, rev: d.rev, deleted: true } }); continue; }
+      if (how === 'delete') {
+        if (!d.explicit) { delete st.dirty[k]; continue; }
+        delete st.summary[id]; docs.push({ k, row: { kind, id, rev: d.rev, deleted: true } }); continue;
+      }
     }
-    if (d.del) { docs.push({ k, row: { kind, id, rev: d.rev, deleted: true } }); continue; }
+    if (d.del) {
+      if (kind === 'unit' && !d.explicit) { delete st.dirty[k]; console.warn('sync: dropped a room deletion that was not made with the delete button'); continue; }
+      docs.push({ k, row: { kind, id, rev: d.rev, deleted: true } }); continue;
+    }
     const a = adpFor(kind, id); if (!a) { delete st.dirty[k]; continue; }
     const m = cache[a.key + a.kind] || (cache[a.key + a.kind] = explode(a)); const s = m.get(id);
     if (s == null) { delete st.dirty[k]; continue; }
@@ -368,6 +394,17 @@ async function push() {
       for (let i = docs.length - 1; i >= 0; i--) if (block.has(docs[i].k)) docs.splice(i, 1);
       st.unitHold = up.count;
     } else if (unitKeys.length) st.unitHold = 0;
+  }
+  // v9.63: more than 3 room deletions in one push needs the user's confirmation.
+  const unitDels = docs.filter(x => x.row.kind === 'unit' && x.row.deleted);
+  if (unitDels.length > UNIT_DEL_BULK_MAX) {
+    const ok = confirm(`แอปกำลังจะลบห้อง ${unitDels.length} ห้องออกจากคลาวด์ ถ้าคุณไม่ได้ตั้งใจลบ ให้กดยกเลิก`);
+    if (!ok) {
+      const block = new Set(unitDels.map(x => x.k));
+      for (let i = docs.length - 1; i >= 0; i--) if (block.has(docs[i].k)) docs.splice(i, 1);
+      // keep them pending: they are asked again on the next sync, and never sent unconfirmed
+      console.warn('sync: refused bulk room deletion', unitDels.length);
+    }
   }
   await sendDocs(docs);
   await dropCloudDeleted(photoKeys);
@@ -1213,6 +1250,7 @@ W.SYNC = {
     T('ตั้งรหัสผ่านและเข้าสู่ระบบแล้ว · เริ่มซิงก์'); view = ''; render();
   },
   async signup() { return W.SYNC.startFirstPw(); },
+  noteUnitDeleted(id) { stReady.then(() => { noteUnitDeleted(id); schedule(1500); }); },
   async logout() { if (!confirm('ออกจากระบบ? ข้อมูลในเครื่องยังอยู่ครบ แต่จะไม่ซิงก์จนกว่าจะเข้าสู่ระบบใหม่')) return; await sb.auth.signOut(); st = fresh(null); saveSt(); view = 'login'; render(); }
 };
 try { FX.addTool({ label: 'บัญชี & ซิงก์', icon: 'cloud', action: 'SYNC.open()' }); FX.injectTools && FX.injectTools(); } catch (e) {}

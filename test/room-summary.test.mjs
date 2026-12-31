@@ -131,8 +131,9 @@ test('a cloud delete drops an untouched summary and keeps an edited one', () => 
 
 test('cover art uses the sibling -t.jpg and falls back to the original', () => {
   const spec = RS.coverSpec(row());
-  assert.equal(spec.thumb, PUB.replace(/\.jpg$/, '-t.jpg'));
-  assert.equal(spec.full, PUB);
+  const R2PUB = PUB.replace('https://ekpavjlebbclapjdupwf.supabase.co/storage/v1/object/public/room-photos/', 'https://max-agent-photos.max-agent-kmc.workers.dev/r/');
+  assert.equal(spec.thumb, R2PUB.replace(/\.jpg$/, '-t.jpg'));
+  assert.equal(spec.full, R2PUB);
   assert.equal(spec.n, 6);
   assert.equal(spec.privateId, '');
   const already = PUB.replace(/\.jpg$/, '-t.jpg');
@@ -173,12 +174,12 @@ test('the client fetches the summary view, does not ack it, and the SQL stays se
   assert.doesNotMatch(sql, /grant [^;]*to service_role/i);
   assert.doesNotMatch(sql, /to anon/);
   const html = read('index.html');
-  assert.match(html, /const APP_VERSION = '9.62'/);
-  assert.match(html, /room-summary\.js\?v=2/);
+  assert.match(html, /const APP_VERSION = '9.63'/);
+  assert.match(html, /room-summary\.js\?v=3/);
   assert.match(html, /function cloudCover/);
   assert.match(html, /function useCloudCover/);
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = 'v101'/);
+  assert.match(sw, /const VERSION = 'v102'/);
   assert.match(sw, /room-summary\.js/);
   new Function(sync);
   new Function(read('room-summary.js'));

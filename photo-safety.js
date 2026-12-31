@@ -127,11 +127,30 @@
   }
 
   /* Public URL used when the private user-photos object is missing. Empty if there is none. */
+  /* v9.63: legacy Supabase Storage URLs are served from the R2 copy at the same path.
+     public/room-photos/<path>  -> R2 /r/<path>
+     authenticated/user-photos/<path> -> R2 /u/<path>
+     R2 and every other URL are returned unchanged. */
+  var SB_PUB_PREFIX = 'https://ekpavjlebbclapjdupwf.supabase.co' + PUB_MARK;
+  var SB_AUTH_PREFIX = 'https://ekpavjlebbclapjdupwf.supabase.co/storage/v1/object/authenticated/user-photos/';
+  function preferR2Url(url) {
+    if (typeof url !== 'string' || !url) return url;
+    if (url.indexOf(SB_PUB_PREFIX) === 0 && url.length > SB_PUB_PREFIX.length) return R2_PUB + url.slice(SB_PUB_PREFIX.length);
+    if (url.indexOf(SB_AUTH_PREFIX) === 0 && url.length > SB_AUTH_PREFIX.length) return R2_PRIV + url.slice(SB_AUTH_PREFIX.length);
+    return url;
+  }
+  /* The legacy Supabase URL for an R2 URL, used only as a last resort when the R2 copy fails. */
+  function legacySupabaseUrl(url) {
+    if (typeof url !== 'string' || !url) return '';
+    var base = url.split('?')[0];
+    if (base.indexOf(R2_PUB) === 0 && base.length > R2_PUB.length) return SB_PUB_PREFIX + base.slice(R2_PUB.length);
+    return '';
+  }
   function previewSrc(photo) {
     if (!photo) return '';
-    if (typeof photo === 'string') return /^https?:\/\//.test(photo) ? photo : '';
+    if (typeof photo === 'string') return /^https?:\/\//.test(photo) ? preferR2Url(photo) : '';
     var url = photo.url;
-    if (typeof url === 'string' && /^https?:\/\//.test(url)) return url;
+    if (typeof url === 'string' && /^https?:\/\//.test(url)) return preferR2Url(url);
     return '';
   }
 
@@ -402,6 +421,8 @@
     planPhotoTombstones: planPhotoTombstones,
     shareImageWrite: shareImageWrite,
     previewSrc: previewSrc,
+    preferR2Url: preferR2Url,
+    legacySupabaseUrl: legacySupabaseUrl,
     recordAfterPrivateFetch: recordAfterPrivateFetch,
     cursorCaughtUp: cursorCaughtUp,
     needsFullPullBeforePush: needsFullPullBeforePush,

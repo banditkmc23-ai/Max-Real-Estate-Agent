@@ -64,7 +64,7 @@ test('geo.js renders cards for both Supabase and R2 covers and rejects unknown h
   const okSb = sandbox.MAXGEO.card({ p: 'Kawa Haus', cover: SB_PUB, rent: 20000, n: 4, t: '1 Bed', sz: 34 }, 'r/abcd12/', 'rent');
   const bad = sandbox.MAXGEO.card({ p: 'Kawa Haus', cover: 'https://evil.example/r/abcd12/a.jpg', rent: 20000, n: 4, t: '1 Bed', sz: 34 }, 'r/abcd12/', 'rent');
   assert.match(okR2, /max-agent-photos\.max-agent-kmc\.workers\.dev\/r\/abcd12\/p-p1_0-t\.jpg/);
-  assert.match(okSb, /room-photos\/abcd12\/p-p1_0-t\.jpg/);
+  assert.match(okSb, /max-agent-photos\.max-agent-kmc\.workers\.dev\/r\/abcd12\/p-p1_0-t\.jpg/); // v9.63: legacy Supabase cover loads from R2
   assert.doesNotMatch(bad, /evil\.example/);
 });
 
@@ -78,9 +78,9 @@ test('CSP on room.html and agent.html allows the R2 Worker origin', () => {
   }
 });
 
-test('version 9.62 and sw v101 are consistent and share-room allows R2 URLs', () => {
-  assert.match(read('index.html'), /const APP_VERSION = '9\.62'/);
-  assert.match(read('sw.js'), /const VERSION = 'v101'/);
+test('version 9.63 and sw v102 are consistent and share-room allows R2 URLs', () => {
+  assert.match(read('index.html'), /const APP_VERSION = '9\.63'/);
+  assert.match(read('sw.js'), /const VERSION = 'v102'/);
   const sr = read('supabase/functions/share-room/index.ts');
   assert.match(sr, /https:\/\/max-agent-photos\.max-agent-kmc\.workers\.dev\/r\//);
   assert.match(sr, /body\.storage === "r2"/);
