@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 const read = f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
 
-test('v9.67 / sw v106', () => {
-  assert.match(read('index.html'), /const APP_VERSION = '9\.67'/);
-  assert.match(read('sw.js'), /const VERSION = 'v106'/);
-  assert.match(read('index.html'), /sync\.js\?v=63/);
+test('v9.68 / sw v107', () => {
+  assert.match(read('index.html'), /const APP_VERSION = '9\.68'/);
+  assert.match(read('sw.js'), /const VERSION = 'v107'/);
+  assert.match(read('index.html'), /sync\.js\?v=64/);
 });
 
 test('pending photo writes from an earlier session are kept and checked against the cloud', () => {

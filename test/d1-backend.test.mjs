@@ -120,13 +120,13 @@ test('MAX_CF auth auto-refreshes expiring JWT and retries 401 on db calls', asyn
 
 test('v9.62 wiring: Cloudflare Worker endpoints, sw v101, CSP keeps legacy Supabase img-src', () => {
   const html = read('index.html');
-  assert.ok(html.includes("const APP_VERSION = '9.67'"));
+  assert.ok(html.includes("const APP_VERSION = '9.68'"));
   assert.ok(html.includes('<script src="cf-client.js?v=3"></script>'));
   assert.ok(!html.includes('vendor/supabase.js'));
-  assert.ok(html.indexOf('cf-client.js?v=3') < html.indexOf('sync.js?v=63'));
+  assert.ok(html.indexOf('cf-client.js?v=3') < html.indexOf('sync.js?v=64'));
 
   const sw = read('sw.js');
-  assert.ok(sw.includes("const VERSION = 'v106'"));
+  assert.ok(sw.includes("const VERSION = 'v107'"));
   assert.ok(sw.includes("'cf-client.js'"));
   assert.ok(!sw.includes('vendor/supabase.js'));
 
