@@ -1134,21 +1134,10 @@ function startPreview() {
 
 /* ---------- main loop ---------- */
 let runStart = 0, gen = 0, wantFull = false;
-/* v9.66: iOS can leave navigator.onLine false after the network is back (missed 'online' event).
-   Before skipping a sync as offline, ask the server. A response of any status means online. */
-let lastProbeAt = 0, lastProbeOk = false;
+/* v9.68: sync and the offline banner share one /health probe (index.html), so they agree. */
 async function probeOnline() {
   if (navigator.onLine) return true;
-  if (Date.now() - lastProbeAt < 15000) return lastProbeOk;
-  lastProbeAt = Date.now();
-  try {
-    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
-    await fetch(R2_ORIGIN + '/health', { method: 'GET', cache: 'no-store', mode: 'cors', credentials: 'omit', signal: ac.signal });
-    clearTimeout(t);
-    lastProbeOk = true;
-    try { if (typeof W.updateOnlineStatus === 'function') { const b = document.getElementById('offlineBanner'); if (b) b.classList.remove('show'); } } catch (e) {}
-  } catch (e) { lastProbeOk = false; }
-  return lastProbeOk;
+  return W.probeServerOnline();
 }
 async function sync(opts = {}) {
   if (opts.full) wantFull = true;
