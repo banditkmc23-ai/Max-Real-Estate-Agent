@@ -84,10 +84,15 @@
   proto.getItem = function (k) {
     if (this === LS && handles(k)) return mem.has(String(k)) ? mem.get(String(k)) : null;
     if (this === LS && !isReady && early.has(String(k))) return early.get(String(k));
+    if (this === LS && String(k) === UNITS && sigsReady) {
+      var rawU = nGet.call(this, k);
+      return rawU == null ? rawU : expandUnits(rawU);
+    }
     return nGet.call(this, k);
   };
   proto.setItem = function (k, v) {
     if (this === LS && handles(k)) { var s = String(v); mem.set(String(k), s); write(String(k), s); lsRemove(String(k)); return; }
+    if (this === LS && String(k) === UNITS && sigsReady) return writeUnits(String(v));
     try { return nSet.call(this, k, v); }
     catch (e) {
       // Before migration finishes, a moved key that does not fit is held and written to IndexedDB on ready.
@@ -119,6 +124,116 @@
     return typeof v === 'string' ? 'loaded' : 'empty';
   }
 
+
+  /* v9.67: share.sig and share.textSig are share-change fingerprints stored inside each
+     room. They are rebuilt whenever a link is shared, and together they are about 0.9 MB.
+     On iPhone, localStorage counts every character as 2 bytes once the text contains Thai,
+     so the room list (~2.58 M chars) plus the catalog (~110 k chars) passes the ~5 MB quota
+     and a pull cannot write the rooms back. Keep those two fields in IndexedDB and store
+     the room list without them. getItem puts them back in their original key order, so
+     sync hashes and the in-memory rooms stay identical to the cloud copy. Room fields,
+     notes and share ids/secrets stay in the local room list. */
+  var UNITS = 'staylow_units_v1';
+  var SIGK = 'max_unit_share_sigs_v1';
+  var sigs = {};
+  var sigsReady = false;
+  function splitUnits(text, prev) {
+    var arr;
+    try { arr = JSON.parse(text); } catch (e) { return null; }
+    if (!Array.isArray(arr)) return null;
+    var next = {};
+    var seen = {};
+    for (var i = 0; i < arr.length; i++) {
+      var u = arr[i];
+      if (!u || u.id == null) continue;
+      var id = String(u.id);
+      seen[id] = 1;
+      var sh = u.share;
+      if (!sh || typeof sh !== 'object' || Array.isArray(sh)) { continue; }
+      var hasSig = Object.prototype.hasOwnProperty.call(sh, 'sig');
+      var hasText = Object.prototype.hasOwnProperty.call(sh, 'textSig');
+      if (hasSig || hasText) {
+        next[id] = { order: Object.keys(sh) };
+        if (hasSig) next[id].sig = sh.sig;
+        if (hasText) next[id].textSig = sh.textSig;
+        if (hasSig) delete sh.sig;
+        if (hasText) delete sh.textSig;
+      } else if (prev && prev[id]) {
+        next[id] = prev[id];
+      }
+    }
+    if (prev) Object.keys(prev).forEach(function (id) { if (!seen[id] && !next[id]) { /* unit gone */ } });
+    Object.keys(next).forEach(function (id) { if (!seen[id]) delete next[id]; });
+    return { compact: JSON.stringify(arr), sigs: next };
+  }
+  function expandUnits(text) {
+    var arr;
+    try { arr = JSON.parse(text); } catch (e) { return text; }
+    if (!Array.isArray(arr)) return text;
+    var changed = false;
+    for (var i = 0; i < arr.length; i++) {
+      var u = arr[i];
+      if (!u || u.id == null || !u.share || typeof u.share !== 'object') continue;
+      var rec = sigs[String(u.id)];
+      if (!rec) continue;
+      var sh = u.share;
+      if (Object.prototype.hasOwnProperty.call(sh, 'sig') || Object.prototype.hasOwnProperty.call(sh, 'textSig')) continue;
+      var src = {};
+      Object.keys(sh).forEach(function (k) { src[k] = sh[k]; });
+      if (rec.sig !== undefined) src.sig = rec.sig;
+      if (rec.textSig !== undefined) src.textSig = rec.textSig;
+      var out = {};
+      (rec.order || []).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(src, k)) out[k] = src[k]; });
+      Object.keys(src).forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(out, k)) out[k] = src[k]; });
+      u.share = out;
+      changed = true;
+    }
+    return changed ? JSON.stringify(arr) : text;
+  }
+  function writeUnits(text) {
+    var parts = splitUnits(text, sigs);
+    if (!parts) return nSet.call(LS, UNITS, text);
+    var prevSigs = sigs;
+    sigs = parts.sigs;
+    try {
+      nSet.call(LS, UNITS, parts.compact);
+    } catch (e) {
+      sigs = prevSigs;
+      throw e;
+    }
+    write(SIGK, JSON.stringify(sigs));
+  }
+  async function prepareUnitSigs() {
+    if (!db) return;
+    try {
+      var saved = await idbGet(SIGK);
+      if (typeof saved === 'string') { try { sigs = JSON.parse(saved) || {}; } catch (e) { sigs = {}; } }
+    } catch (e) { lastError = e; return; }
+    sigsReady = true;
+    var cur = lsGet(UNITS);
+    if (cur == null) return;
+    var parts = splitUnits(cur, sigs);
+    if (!parts) return;
+    // Persist fingerprints before shrinking the localStorage copy.
+    try {
+      await idbPut(SIGK, JSON.stringify(parts.sigs));
+      var back = await idbGet(SIGK);
+      if (back !== JSON.stringify(parts.sigs)) throw new Error('store: share fingerprint read-back mismatch');
+    } catch (e) {
+      sigsReady = false;
+      lastError = e;
+      console.warn('store: kept share fingerprints in localStorage', e);
+      return;
+    }
+    sigs = parts.sigs;
+    if (parts.compact !== cur) {
+      if (!lsSetSafe(UNITS, parts.compact)) {
+        console.warn('store: could not shrink room list');
+      }
+    }
+    try { if (typeof root.reloadFromStorage === 'function') root.reloadFromStorage({ keepMedia: true }); } catch (e) {}
+  }
+
   var report = {};
   var ready = (async function () {
     if (!root.indexedDB) { isReady = true; return report; }
@@ -134,6 +249,7 @@
       try { report[k] = await migrateKey(k); }
       catch (e) { lastError = e; report[k] = 'kept-in-localStorage'; console.warn('store: migration kept', k, 'in localStorage', e); }
     }
+    await prepareUnitSigs();
     early.forEach(function (v, k) { if (!moved.has(k)) { mem.set(k, v); moved.add(k); write(k, v); } });
     early.clear();
     lsSetSafe(FLAG, '1');
