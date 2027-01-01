@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 const read = f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
 
-test('v9.66 / sw v105', () => {
-  assert.match(read('index.html'), /const APP_VERSION = '9\.66'/);
-  assert.match(read('sw.js'), /const VERSION = 'v105'/);
+test('v9.67 / sw v106', () => {
+  assert.match(read('index.html'), /const APP_VERSION = '9\.67'/);
+  assert.match(read('sw.js'), /const VERSION = 'v106'/);
   assert.match(read('index.html'), /sync\.js\?v=63/);
 });
 

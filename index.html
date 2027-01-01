@@ -1346,7 +1346,7 @@
 <div id="toast" class="toast"></div>
 <script src="unit-shape.js?v=48"></script>
 <script src="view-state.js?v=1"></script>
-<script src="store.js?v=1"></script>
+<script src="store.js?v=2"></script>
 <script>
 // ============= DATA LAYER =============
 const KEY = 'staylow_units_v1';
@@ -4732,7 +4732,7 @@ checkBackupReminder();
   document.addEventListener('touchend', end, { capture: true }); document.addEventListener('touchcancel', end, { capture: true });
 })();
 
-const APP_VERSION = '9.66';
+const APP_VERSION = '9.67';
 document.querySelectorAll('#appVerLabel,[data-app-version]').forEach(el => { el.textContent = el.id === 'appVerLabel' || el.hasAttribute('data-app-version') ? 'v' + APP_VERSION : el.textContent; });
 async function checkUpdate() {
   try { const r = await fetch(location.pathname + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; const m = (await r.text()).match(/const APP_VERSION = '([^']+)'/); if (m && m[1] !== APP_VERSION) { const el = document.getElementById('newVer'); if (el) el.textContent = 'v' + m[1]; const ub = document.getElementById('updateBar'); if (ub) ub.classList.remove('hidden'); } } catch (e) {}
