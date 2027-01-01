@@ -78,9 +78,9 @@ test('CSP on room.html and agent.html allows the R2 Worker origin', () => {
   }
 });
 
-test('version 9.65 and sw v104 are consistent and share-room allows R2 URLs', () => {
-  assert.match(read('index.html'), /const APP_VERSION = '9\.65'/);
-  assert.match(read('sw.js'), /const VERSION = 'v104'/);
+test('version 9.66 and sw v105 are consistent and share-room allows R2 URLs', () => {
+  assert.match(read('index.html'), /const APP_VERSION = '9\.66'/);
+  assert.match(read('sw.js'), /const VERSION = 'v105'/);
   const sr = read('supabase/functions/share-room/index.ts');
   assert.match(sr, /https:\/\/max-agent-photos\.max-agent-kmc\.workers\.dev\/r\//);
   assert.match(sr, /body\.storage === "r2"/);

@@ -279,7 +279,12 @@ async function scanPhotos() {
     if (!k.startsWith('photo|')) continue;
     const d = st.dirty[k];
     if (!d || d.del || d.restore || d.explicit) continue;
-    if (!sessionEdits[k] && !sessionPhotoIds[k.slice(6)]) delete st.dirty[k];
+    if (!sessionEdits[k] && !sessionPhotoIds[k.slice(6)]) {
+      // v9.66: a live photo write still pending from an earlier session (upload failed, app closed)
+      // is kept while the photo still exists locally. push() checks the cloud row before sending it.
+      if (localIds.includes(k.slice(6))) { d.carried = true; continue; }
+      delete st.dirty[k];
+    }
   }
   const S = photoSafety();
   if (!S) { stripInferredPhotoDeletes(); return; }
@@ -297,13 +302,29 @@ async function uploadPhoto(id) {
   if (st.up[id] !== sig) {
     let fullUrl = '', thumbUrl = '';
     if (p.full) fullUrl = await r2Put(r2Key(id), p.full);
-    else if (st.up[id] && !st.up[id].startsWith('0/')) { await r2Del(r2Key(id)); }
+    // v9.66: a missing local full blob does not mean the user removed the file (a cloud photo keeps
+    // only its thumb locally). The old code deleted the R2 full file here. Never delete it on a push.
     if (p.thumb) thumbUrl = await r2Put(r2Key(id, 1), p.thumb);
     if (fullUrl || thumbUrl) uploadedIds.add(String(id));
     if (!m.url && (fullUrl || thumbUrl)) m.url = fullUrl || thumbUrl;
     st.up[id] = sig; saveSt();
   }
+  // v9.66: a photo uploaded earlier whose local record lost its url still points at its own R2 object.
+  if (!m.url && st.up[id] && (p.full || p.thumb || p.cloud)) m.url = r2Url(id);
+  if (!p.full && !m.fsz) {
+    const known = knownFullSize(id, p);
+    if (known) m.fsz = known;
+  }
   return m;
+}
+/* v9.66: best known full-file size for a photo whose full blob is not stored locally. */
+function knownFullSize(id, p) {
+  if (p && p.fsz) return Number(p.fsz) || 0;
+  const up = String((st.up || {})[id] || '');
+  const n = Number(up.split('/')[0]) || 0;
+  if (n) return n;
+  const c = cloudPhotoMeta[id];
+  return c && Number(c.fsz) ? Number(c.fsz) : 0;
 }
 /* Same R2 path and content type as uploadPhoto. Used by กู้รูป. */
 async function uploadBlob(id, blob, thumb) {
@@ -351,12 +372,17 @@ async function push() {
   } else if (plan.overThreshold) {
     console.warn('sync: pushing explicit photo deletions over the soft threshold because the user confirmed them', { count: plan.explicitCount, known: plan.known, limit: plan.limit });
   } else if (st.photoDelGuardSig) delete st.photoDelGuardSig;
+  const localPhotoIds = P() ? new Set((await idb(pstore('readonly').getAllKeys())).map(String)) : new Set();
   for (const k of Object.keys(st.dirty)) {
     if (!k.startsWith('photo|')) continue;
     const d = st.dirty[k];
     if (!d || d.del || d.restore || d.explicit) continue;
-    if (!sessionEdits[k]) delete st.dirty[k];
+    if (!sessionEdits[k]) {
+      if (d.carried && localPhotoIds.has(k.slice(6))) continue;   // v9.66: retried below, after the cloud check
+      delete st.dirty[k];
+    }
   }
+  await findUnsyncedLocalPhotos();
   const keys = Object.keys(st.dirty); if (!keys.length) return;
   const docs = [], photoKeys = keys.filter(k => {
     if (!k.startsWith('photo|')) return false;
@@ -412,6 +438,7 @@ async function push() {
   }
   try { await sendDocs(docs); } finally { bulkUnitDeleteConfirmed = false; }
   await dropCloudDeleted(photoKeys);
+  await checkCarriedPhotos(photoKeys);
   uploadedIds.clear();   // v9.65: only uploads made during this push count as a replacement
   // photos: blobs first, then the doc (so a doc always points at uploaded files)
   let done = 0; const total = photoKeys.length;
@@ -445,7 +472,7 @@ async function push() {
           // cover changes keep the same URL and pass unchanged. If the cloud URL cannot be read, hold.
           {
             let cloudUrl = null, cloudKnown = false;
-            try { const g = await sb.db.getDoc('photo', id); if (g.error) throw g.error; cloudKnown = true; cloudUrl = (g.data && !g.data.deleted && g.data.data && typeof g.data.data.url === 'string') ? g.data.data.url : ''; }
+            try { const g = await sb.db.getDoc('photo', id); if (g.error) throw g.error; cloudKnown = true; cloudUrl = (g.data && !g.data.deleted && g.data.data && typeof g.data.data.url === 'string') ? g.data.data.url : ''; if (g.data && !g.data.deleted && g.data.data) cloudPhotoMeta[id] = g.data.data; }
             catch (e) { if (cloudPhotoUrl[id] != null) { cloudKnown = true; cloudUrl = cloudPhotoUrl[id]; } }
             const outUrl = typeof safe.url === 'string' ? safe.url : '';
             if (!cloudKnown) {
@@ -460,6 +487,13 @@ async function push() {
               }
             }
           }
+          // v9.66: never write fsz 0 over a cloud row that records a full file, when this device
+          // simply does not hold the full blob locally.
+          if (!(Number(safe.fsz) > 0)) {
+            const localP = await idb(pstore('readonly').get(id)).catch(() => null);
+            const cm = cloudPhotoMeta[id];
+            if (localP && !localP.full && cm && Number(cm.fsz) > 0) safe.fsz = Number(cm.fsz);
+          }
           row = { kind: 'photo', id, rev: d.rev, data: safe };
         }
         await sendDocs([{ k, row }]);
@@ -468,6 +502,69 @@ async function push() {
     }
   }
   await Promise.all([worker(), worker(), worker(), worker()]);
+}
+const cloudPhotoMeta = {};   // v9.66: last cloud photo data seen for each id (url, fsz, tsz)
+/* v9.66: a live photo write carried over from an earlier session is sent only when the photo exists
+   locally and the cloud has no row for it, or the cloud row is older than the pending write.
+   Otherwise the pending write is dropped and the cloud row is applied, so an old local copy can
+   never overwrite a newer cloud row. If the cloud cannot be read, the write stays pending. */
+/* v9.66: photos added on this device whose upload never finished, and whose pending mark was
+   already dropped by an earlier reload, are found again here: a local photo that still holds its
+   full blob, has never been uploaded from this device (no st.up entry), and has no cloud row at all.
+   Read-only cloud check. Photos that came from the cloud (cloud:true) are never picked up. */
+let unsyncedCheckedAt = 0;
+async function findUnsyncedLocalPhotos() {
+  if (!P() || !user || !navigator.onLine) return;
+  if (Date.now() - unsyncedCheckedAt < 60000) return;
+  unsyncedCheckedAt = Date.now();
+  let all = [];
+  try { all = await idb(pstore('readonly').getAll()); } catch (e) { return; }
+  const cand = all.filter(p => p && p.id != null && p.full && !p.cloud && !(st.dirty['photo|' + p.id]) && !(st.explicitDel || {})[p.id]);
+  if (!cand.length) return;
+  const ids = cand.map(p => String(p.id));
+  const have = new Set();
+  try {
+    for (let i = 0; i < ids.length; i += 100) {
+      const res = await sb.db.getDocsByIds('photo', ids.slice(i, i + 100));
+      if (res.error) throw res.error;
+      for (const r of res.data || []) have.add(String(r.id));
+    }
+  } catch (e) { console.warn('sync: could not check unsynced local photos', e); return; }
+  let n = 0;
+  for (const p of cand) {
+    const id = String(p.id);
+    if (have.has(id)) continue;
+    const k = 'photo|' + id;
+    st.dirty[k] = { rev: Math.max(now(), ((st.dirty[k] && st.dirty[k].rev) || 0) + 1), carried: true };
+    n++;
+  }
+  if (n) { saveSt(); console.warn('sync: found local photos that never reached the cloud; uploading them', n); }
+}
+async function checkCarriedPhotos(photoKeys) {
+  const carried = photoKeys.filter(k => { const d = st.dirty[k]; return d && d.carried && !d.del && !d.restore && !sessionEdits[k]; });
+  if (!carried.length) return;
+  for (let i = 0; i < carried.length; i += 100) {
+    const chunk = carried.slice(i, i + 100), ids = chunk.map(k => k.slice(6));
+    let rows = null;
+    try { const res = await sb.db.getDocsByIds('photo', ids); if (res.error) throw res.error; rows = res.data || []; }
+    catch (e) { console.warn('sync: could not check carried photo writes; keeping them pending', e); for (const k of chunk) { const ix = photoKeys.indexOf(k); if (ix >= 0) photoKeys.splice(ix, 1); } continue; }
+    const byId = new Map(rows.map(r => [String(r.id), r]));
+    for (const k of chunk) {
+      const id = k.slice(6), d = st.dirty[k], c = byId.get(id);
+      if (c && c.data && typeof c.data === 'object') cloudPhotoMeta[id] = c.data;
+      if (c && typeof c.data?.url === 'string' && c.data.url) cloudPhotoUrl[id] = c.data.url;
+      const local = await idb(pstore('readonly').get(id)).catch(() => null);
+      if (!local) { delete st.dirty[k]; const ix = photoKeys.indexOf(k); if (ix >= 0) photoKeys.splice(ix, 1); continue; }
+      if (!c) { console.warn('sync: retrying a photo that never reached the cloud', id); continue; }
+      if (!c.deleted && (Number(c.rev) || 0) < (Number(d.rev) || 0)) continue;
+      // cloud row is newer (or deleted): the cloud wins
+      delete st.dirty[k];
+      const ix = photoKeys.indexOf(k); if (ix >= 0) photoKeys.splice(ix, 1);
+      try { await applyRows([c], true); } catch (e) { console.warn('sync: could not apply newer cloud photo', id, e); }
+      console.warn('sync: dropped an earlier-session photo write; the cloud row is newer', id);
+    }
+  }
+  saveSt();
 }
 /* v9.51: last-write-wins let a device that had not pulled a delete yet (reorder, set cover,
    share refresh, url repair) push the photo back as live with a newer rev. Before a plain photo
@@ -569,8 +666,11 @@ function queuePhotos(rows) {
     const k = 'photo|' + r.id, d = st.dirty[k];
     if (d && d.del && d.explicit && d.rev >= r.rev) continue;
     if (d && d.restore && d.rev >= r.rev) continue;
+    if (d && d.carried && !d.del && !r.deleted && d.rev > (r.rev || 0)) continue;   // v9.66: pending local write is newer
     if ((st.photoFail || {})[r.id]) continue;
-    if (!sessionEdits[k] && !(d && (d.explicit || d.restore))) delete st.dirty[k];
+    // v9.66: keep a pending write carried from an earlier session when it is newer than this cloud row.
+    const carriedNewer = !!(d && !d.del && !d.restore && !r.deleted && d.rev > (r.rev || 0));
+    if (!carriedNewer && !sessionEdits[k] && !(d && (d.explicit || d.restore))) delete st.dirty[k];
     st.r[k] = Math.max(st.r[k] || 0, r.rev || 0);
     photoRows[r.id] = r;
     list.push(r);
@@ -726,7 +826,7 @@ async function applyPhotos(rows) {
     // window is newer than the queued row: keep it (and its pending push) instead of overwriting it.
     const ld = st.dirty[k], rrev = r.rev || 0;
     const localDel = !r.deleted && ((ld && ld.del && ld.explicit && ld.rev >= rrev) || (!ld && st.explicitDel && st.explicitDel[r.id] >= rrev));
-    const localEdit = !r.deleted && ld && !ld.del && (sessionEdits[k] || sessionPhotoIds[r.id] || ld.restore) && ld.rev >= rrev;
+    const localEdit = !r.deleted && ld && !ld.del && (sessionEdits[k] || sessionPhotoIds[r.id] || ld.restore || ld.rev > rrev) && ld.rev >= rrev;
     if (localDel || localEdit) {
       if (photoSafety() && photoSafety().notePhotoFinished) photoQ = photoSafety().notePhotoFinished(photoQ, r.id, false);
       return;
@@ -736,6 +836,7 @@ async function applyPhotos(rows) {
       else {
         const m = r.data || {}, cur = await idb(pstore('readonly').get(r.id));
         if (typeof m.url === 'string' && m.url) cloudPhotoUrl[r.id] = m.url;
+        if (m && typeof m === 'object') cloudPhotoMeta[r.id] = m;
         let pub = publicPhotoUrl(m.url) || publicPhotoUrl(cur && cur.url) || publicPhotoUrl((st.pubUrl || {})[r.id]);
         // v9.64: the cloud row has an R2 URL, so an older Supabase URL kept locally or remembered
         // from share data must not replace it (that used to be pushed back as a "url repair").
@@ -772,6 +873,8 @@ async function applyPhotos(rows) {
           if (!decision.ok) throw privErr || new Error('photo file missing');
           if (decision.fallback) console.warn('photo pull: private file missing, using public room-photos url', r.id);
           rec = { id: r.id, unitId: m.unitId, ts: m.ts, order: m.order, cover: m.cover, ...(decision.url ? { url: decision.url } : {}), ...(thumb ? { thumb } : {}), cloud: true, fsz: m.fsz || 0 };
+          // v9.66: keep the full blob this device already has for the same file.
+          if (cur && cur.full && (!m.fsz || cur.full.size === m.fsz)) rec.full = cur.full;
           if (decision.fallback) rec.privMiss = true;
         }
         const resolved = (photoSafety() && photoSafety().resolvePhotoUrl)
@@ -1031,10 +1134,26 @@ function startPreview() {
 
 /* ---------- main loop ---------- */
 let runStart = 0, gen = 0, wantFull = false;
+/* v9.66: iOS can leave navigator.onLine false after the network is back (missed 'online' event).
+   Before skipping a sync as offline, ask the server. A response of any status means online. */
+let lastProbeAt = 0, lastProbeOk = false;
+async function probeOnline() {
+  if (navigator.onLine) return true;
+  if (Date.now() - lastProbeAt < 15000) return lastProbeOk;
+  lastProbeAt = Date.now();
+  try {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
+    await fetch(R2_ORIGIN + '/health', { method: 'GET', cache: 'no-store', mode: 'cors', credentials: 'omit', signal: ac.signal });
+    clearTimeout(t);
+    lastProbeOk = true;
+    try { if (typeof W.updateOnlineStatus === 'function') { const b = document.getElementById('offlineBanner'); if (b) b.classList.remove('show'); } } catch (e) {}
+  } catch (e) { lastProbeOk = false; }
+  return lastProbeOk;
+}
 async function sync(opts = {}) {
   if (opts.full) wantFull = true;
   if (!user) return setStatus('off');
-  if (!navigator.onLine) return setStatus('offline');
+  if (!navigator.onLine && !(await probeOnline())) return setStatus('offline');
   if ((running || draining) && now() - runStart < 180000) { again = true; return; }
   const my = ++gen; running = true; runStart = now(); setStatus('busy', 'กำลังซิงก์...');
   let held = false, gotChanges = 0;
