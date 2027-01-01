@@ -290,6 +290,7 @@ async function scanPhotos() {
 }
 
 /* ---------- push ---------- */
+const uploadedIds = new Set();   // v9.65: photo ids whose file this device uploaded during the current push
 async function uploadPhoto(id) {
   const p = await idb(pstore('readonly').get(id)); if (!p) return null;
   const m = pmeta(p), sig = m.fsz + '/' + m.tsz;
@@ -298,6 +299,7 @@ async function uploadPhoto(id) {
     if (p.full) fullUrl = await r2Put(r2Key(id), p.full);
     else if (st.up[id] && !st.up[id].startsWith('0/')) { await r2Del(r2Key(id)); }
     if (p.thumb) thumbUrl = await r2Put(r2Key(id, 1), p.thumb);
+    if (fullUrl || thumbUrl) uploadedIds.add(String(id));
     if (!m.url && (fullUrl || thumbUrl)) m.url = fullUrl || thumbUrl;
     st.up[id] = sig; saveSt();
   }
@@ -410,6 +412,7 @@ async function push() {
   }
   try { await sendDocs(docs); } finally { bulkUnitDeleteConfirmed = false; }
   await dropCloudDeleted(photoKeys);
+  uploadedIds.clear();   // v9.65: only uploads made during this push count as a replacement
   // photos: blobs first, then the doc (so a doc always points at uploaded files)
   let done = 0; const total = photoKeys.length;
   const work = photoKeys.slice();
@@ -437,15 +440,24 @@ async function push() {
           const safe = await guardedPhotoMeta(id, m);
           if (!safe) { console.warn('sync: kept cloud photo url, local url empty', id); continue; }
           // v9.64: never push a Supabase URL over a cloud row that has an R2 URL.
-          if (isSbUrl(safe.url)) {
-            let cloudUrl = null;
-            try { const g = await sb.db.getDoc('photo', id); if (g.error) throw g.error; cloudUrl = (g.data && g.data.data && g.data.data.url) || ''; }
-            catch (e) { cloudUrl = cloudPhotoUrl[id] != null ? cloudPhotoUrl[id] : null; }
-            if (cloudUrl == null) { console.warn('sync: held photo push with a Supabase url; cloud url unknown', id); continue; }
-            if (isR2Url(cloudUrl)) {
-              safe.url = cloudUrl;
-              try { const cur2 = await idb(pstore('readonly').get(id)); if (cur2) { cur2.url = cloudUrl; await idb(pstore('readwrite').put(cur2)); } } catch (e) {}
-              console.warn('sync: kept the cloud R2 photo url instead of a Supabase url', id);
+          // v9.65: never push any URL that differs from the cloud row's R2 / Worker URL unless this
+          // device uploaded a new file for this photo in this push (a real replacement). Reorders and
+          // cover changes keep the same URL and pass unchanged. If the cloud URL cannot be read, hold.
+          {
+            let cloudUrl = null, cloudKnown = false;
+            try { const g = await sb.db.getDoc('photo', id); if (g.error) throw g.error; cloudKnown = true; cloudUrl = (g.data && !g.data.deleted && g.data.data && typeof g.data.data.url === 'string') ? g.data.data.url : ''; }
+            catch (e) { if (cloudPhotoUrl[id] != null) { cloudKnown = true; cloudUrl = cloudPhotoUrl[id]; } }
+            const outUrl = typeof safe.url === 'string' ? safe.url : '';
+            if (!cloudKnown) {
+              if (outUrl !== (cloudPhotoUrl[id] || '') ) { console.warn('sync: held photo push; cloud url unknown', id); continue; }
+            } else if (isR2Url(cloudUrl) && outUrl !== cloudUrl) {
+              const uploadedNow = uploadedIds.has(id);
+              const freshOwn = uploadedNow && outUrl.startsWith(R2_PRIV) && outUrl.includes('/' + encodeURIComponent(id) ) ;
+              if (!freshOwn) {
+                safe.url = cloudUrl;
+                try { const cur2 = await idb(pstore('readonly').get(id)); if (cur2) { cur2.url = cloudUrl; delete cur2.privMiss; await idb(pstore('readwrite').put(cur2)); } } catch (e) {}
+                console.warn('sync: kept the cloud R2 photo url; this device did not change the photo file', id);
+              }
             }
           }
           row = { kind: 'photo', id, rev: d.rev, data: safe };
@@ -728,6 +740,11 @@ async function applyPhotos(rows) {
         // v9.64: the cloud row has an R2 URL, so an older Supabase URL kept locally or remembered
         // from share data must not replace it (that used to be pushed back as a "url repair").
         if (isR2Url(m.url) && isSbUrl(pub)) pub = '';
+        // v9.65: the cloud row already has an R2 / Worker URL (e.g. a repaired /u/.../rep270101_ file).
+        // A /u/ URL is not a "public room photo", so pub used to fall back to the old /r/ URL cached
+        // on this device or remembered from share data. Never do that: the cloud URL wins.
+        const cloudR2 = isR2Url(m.url) ? m.url.trim() : '';
+        if (cloudR2 && pub && pub !== cloudR2) pub = '';
         let rec;
         const sameFile = cur && pmeta(cur).fsz === m.fsz && pmeta(cur).tsz === m.tsz;
         const keepFallback = cur && cur.privMiss && pub && cur.url === pub && !cur.thumb && !cur.full;
@@ -763,8 +780,11 @@ async function applyPhotos(rows) {
         if (resolved.url) rec.url = resolved.url;
         else delete rec.url;
         if (isR2Url(m.url) && !isR2Url(rec.url)) { rec.url = m.url; delete rec.privMiss; }
+        // v9.65: when the cloud row is applied, its R2 URL wins even if the local copy holds another R2 URL.
+        if (cloudR2 && rec.url !== cloudR2) { rec.url = cloudR2; delete rec.privMiss; }
         if (publicPhotoUrl(rec.url)) rememberPub(r.id, rec.url);
-        if (publicPhotoUrl(rec.url) && !publicPhotoUrl(m.url) && !(isSbUrl(rec.url) && isR2Url(m.url))) repair = true;
+        // v9.65: no "url repair" push when the cloud row already has an R2 / Worker URL.
+        if (!cloudR2 && publicPhotoUrl(rec.url) && !publicPhotoUrl(m.url) && !(isSbUrl(rec.url) && isR2Url(m.url))) repair = true;
         await idb(pstore('readwrite').put(rec));
         st.h[k] = hash(JSON.stringify(pmeta(rec))); st.up[r.id] = (m.fsz || 0) + '/' + (m.tsz || 0);
         if (st.explicitDel) delete st.explicitDel[r.id];
@@ -782,13 +802,17 @@ async function applyPhotos(rows) {
       const plan = S && S.photoAttemptPlan ? S.photoAttemptPlan({ missing, failed: !missing, hasPublicUrl: !!pub, attempts: prevN, now: now() }) : { action: 'failed', attempts: 3, tombstone: false };
       if (plan.action === 'fallback' && pub) {
         const m = r.data || {};
-        const rec = { id: r.id, unitId: m.unitId, ts: m.ts, order: m.order, cover: m.cover, url: pub, cloud: true, fsz: m.fsz || 0, privMiss: true };
+        // v9.65: the cloud row has its own R2 / Worker URL; keep it instead of a public fallback,
+        // and never push the fallback back as a "url repair".
+        const cloudR2b = isR2Url(m.url) ? String(m.url).trim() : '';
+        const rec = { id: r.id, unitId: m.unitId, ts: m.ts, order: m.order, cover: m.cover, url: cloudR2b || pub, cloud: true, fsz: m.fsz || 0, privMiss: true };
+        if (cloudR2b) delete rec.privMiss;
         try { await idb(pstore('readwrite').put(rec)); }
         catch (e2) { console.warn('photo pull: could not store fallback row', r.id, e2); st.photoTry[r.id] = { n: plan.attempts, nextAt: now() + 600000 }; return; }
         st.h[k] = hash(JSON.stringify(pmeta(rec))); st.r[k] = r.rev; delete st.dirty[k]; delete st.retry[k];
-        rememberPub(r.id, pub);
+        rememberPub(r.id, cloudR2b || pub);
         if (st.photoTry) delete st.photoTry[r.id];
-        if (!publicPhotoUrl((r.data || {}).url)) notePhotoEdited(r.id);
+        if (!cloudR2b && !publicPhotoUrl((r.data || {}).url)) notePhotoEdited(r.id);
         console.warn('photo pull: private 400/404, using public url', r.id);
       } else if (plan.action === 'retry') {
         st.photoTry[r.id] = { n: plan.attempts, nextAt: plan.nextAt || 0 };
